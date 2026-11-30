@@ -99,14 +99,13 @@ def build_manifest(
 
 def save_manifest(manifest: dict[str, Any], run_dir: Path) -> Path:
     """Atomically replace execution_manifest.json on the same filesystem."""
-    run_dir = Path(run_dir)
+    return atomic_json_write(manifest, Path(run_dir) / "execution_manifest.json")
 
-    target = run_dir / "execution_manifest.json"
 
+def atomic_json_write(manifest: dict[str, Any], target: Path) -> Path:
+    run_dir = target.parent
     temp_name: str | None = None
-
     try:
-
         with tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",
@@ -115,27 +114,13 @@ def save_manifest(manifest: dict[str, Any], run_dir: Path) -> Path:
             suffix=".tmp",
             delete=False,
         ) as f:
-
             temp_name = f.name
-
-            json.dump(
-                manifest,
-                f,
-                indent=2,
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-
+            json.dump(manifest, f, indent=2, ensure_ascii=False, sort_keys=True)
             f.write("\n")
-
             f.flush()
-
             os.fsync(f.fileno())
-
         os.replace(temp_name, target)
-
         return target
-
     finally:
         if temp_name and os.path.exists(temp_name):
             os.unlink(temp_name)

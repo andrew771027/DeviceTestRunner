@@ -114,7 +114,7 @@ def write_yaml(
     ]
 )
 def test_redaction(text, env, expected):
-    assert _redact({'nested': [text]}, env) == {'nested': [expected]}
+    assert _redact({"nested": [text]}, env) == {"nested": [expected]}
 
 @pytest.fixture
 def case(tmp_path):
@@ -141,13 +141,13 @@ def manifest(tmp_path):
 def test_prepared_failure_blocks_all_commands(case, monkeypatch):
     runner, config = case
     
-    def fail fail(*a, **kw):
-        raise OSError('disk')
+    def fail fail(*args, **kwargs):
+        raise OSError("disk")
     
-    monkeypatch.setattr(module, 'save_manifest', fail)
-    monkeypatch.setattr(runner, '_run_stage', lambda **kw: pytest.fail('command started'))
+    monkeypatch.setattr(module, "save_manifest", fail)
+    monkeypatch.setattr(runner, "_run_stage", lambda **kwargs: pytest.fail("command started"))
 
-    with pytest.raises(OSError, match='disk'):
+    with pytest.raises(OSError, match="disk"):
         runner.run(config)
 
 def test_order(case, monkeypatch, tmp_path):
@@ -155,9 +155,9 @@ def test_order(case, monkeypatch, tmp_path):
     
     original = runner._run_stage
 
-    def stage(**kw):
-        assert manifest(tmp_path)['status'] == "PREPARED"
-        return original(**kw)
+    def stage(**kwargs):
+        assert manifest(tmp_path)["status"] == "PREPARED"
+        return original(**kwargs)
     
     monkeypatch.setattr(runner, "_run_stage", stage)
     save = module.save_manifest
@@ -174,7 +174,7 @@ def test_order(case, monkeypatch, tmp_path):
 def test_result_write_failure(case, monkeypatch, tmp_path):
     runner, config = case
 
-    def fail(**kw):
+    def fail(**kwargs):
         raise OSError("result disk")
     
     with pytest.raises(OSError, match="result disk"):
@@ -190,10 +190,10 @@ def test_completion_write_failure(case, monkeypatch, tmp_path):
 
     def fail(data, directory):
         if data["status"] != "PREPARED":
-            raise OSError('manifest disk')
+            raise OSError("manifest disk")
         return save(data, directory)
     
-    monkeypatch.setattr(module, 'save_manifest', fail)
+    monkeypatch.setattr(module, "save_manifest", fail)
 
     with pytest.raises(ExceptionGroup) as error:
         runner.run(cnofig)
@@ -211,8 +211,8 @@ def test_execution_and_cleanup_errors(case, monkeypatch, tmp_path):
 
     secondary = OSError("teardown secret")
 
-    def stage(**kw):
-        name = kw["stage"] 
+    def stage(**kwargs):
+        name = kwargs["stage"] 
         calls.append(name)
         
         if name == "scenario":
@@ -245,14 +245,14 @@ def test_cancelled_cleanup(case, monkeypatch, tmp_path, reason):
     token = CancellationToken() 
     calls = []
     
-    def stage(**kw):
-        calls.append(kw["stage"])
+    def stage(**kwargs):
+        calls.append(kwargs["stage"])
 
-        if kw["stage"] == "scenario":
+        if kwargs["stage"] == "scenario":
             token.cancel(reason)
         
-        if kw["stage"] in ("teardown", "global_teardown"):
-            assert not kw["cancellaiton_token"].is_cancelled
+        if kwargs["stage"] in ("teardown", "global_teardown"):
+            assert not kwargs["cancellaiton_token"].is_cancelled
         
         return True
     
@@ -292,15 +292,15 @@ def test_atomic_replace_failure_preserves_old_file(tmp_path, monkeypatch):
 
     target = tmp_path / "result.json"
 
-    m.atomic_json_write({'old': True}, target)
+    m.atomic_json_write({"old": True}, target)
 
     def fail(*args):
-        raise OSError('replace failed')
+        raise OSError("replace failed")
     
-    monkeypatch.setattr(m.os, 'replace', fail)
+    monkeypatch.setattr(m.os, "replace", fail)
 
     with pytest.raises(OSError):
-        m.atomic_json_write({'new': True}, target)
+        m.atomic_json_write({"new": True}, target)
     
-    assert json.loads(target.read_text()) == {'old': True}
-    assert not list(tmp_path.glob('*.tmp'))
+    assert json.loads(target.read_text()) == {"old": True}
+    assert not list(tmp_path.glob("*.tmp"))

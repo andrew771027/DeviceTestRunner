@@ -1,0 +1,120 @@
+name: Device Test Runner Self-hosted Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================
+  # Linux Workstation
+  # ============================================================
+  linux-workstation:
+    name: Linux Workstation Validation
+
+    runs-on:
+      - self-hosted
+      - linux
+      - dtr-workstation
+    
+    timeout-minutes: 30
+
+    steps:
+      # --------------------------------------------------------
+      # Checkout
+      # --------------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # --------------------------------------------------------
+      # Validate the physical/logical workstation first.
+      # --------------------------------------------------------
+      - name: Validate Linux workstation
+        run: bash scripts/validate_workstation.sh
+      
+      # --------------------------------------------------------
+      # Reproducible project Python.
+      # Do not rely only on workstation-global Python packages.
+      # --------------------------------------------------------
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      
+      - name: Show Python version
+        run: python --version
+
+      # --------------------------------------------------------
+      # Project dependencies
+      # --------------------------------------------------------
+      - name: Install dependencies
+        run: poetry install
+      
+      # --------------------------------------------------------
+      # DTR validation
+      # --------------------------------------------------------
+      - name: Run DTR unit tests
+        run: poetry run pytest tests/test_unit
+
+      - name: Run DTR integration tests
+        run: poetry run pytest tests/test_integration
+      
+      - name: Upload DTR artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dtr-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # ============================================================
+  # macOS Workstation
+  # ============================================================
+  macos-workstation:
+    name: macOS Workstation Validation
+
+    runs-on:
+      - self-hosted
+      - macOS
+      - dtr-workstation
+    
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      
+      - name: Validate macOS workstation
+        run: bash scripts/validate_workstation.sh
+      
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      
+      - name: Show Python version
+        run: python --version
+
+      - name: Install dependencies
+        run: poetry install
+      
+      - name: Run DTR unit tests
+        run: poetry run pytest tests/test_unit
+
+      - name: Run DTR integration tests
+        run: poetry run pytest tests/test_integration
+      
+      - name: Upload DTR artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dtr-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14

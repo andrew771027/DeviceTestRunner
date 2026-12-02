@@ -1,6 +1,6 @@
 # Device Test Runner Roadmap
 
-目前已實作 v1.7.4 Execution Manifest，套件與 runtime 版本為 1.7.4；見 [完成條件](definition_of_done/definition_of_done_v1.7.4.md)。發佈未驗證。
+目前已實作 v1.7.5 Execution Reliability and Safe Finalization。套件與 runtime 為 1.7.5；平台驗證與發佈狀態見 [完成條件](definition_of_done/definition_of_done_v1.7.5.md)。
 
 本文件保留各版本的功能規劃。`Completed` 表示該節記錄的功能已完成；`Planned` 與 `Future` 表示尚未實作。實際發佈條件與驗證結果請見各版本的完成條件文件。
 
@@ -662,9 +662,9 @@ Implemented：命令執行前保存設定快照、canonical JSON SHA-256、平�
 
 修正 v1.7.4 manifest 的遮罩與失敗處理缺口，建立可供後續 CLI、provenance 與重現執行沿用的收尾保證。
 
-* [ ] 修正多環境值遮罩迴圈的 early return，加入多候選值、重複值與重疊值的回歸測試。
-* [ ] 補齊 manifest／result 寫入失敗與狀態順序測試：命令執行前完成 PREPARED 保存，結果成功保存後才可標記 COMPLETED。
-* [ ] 實作 exception-safe finalization，涵蓋執行例外、取消、逾時與收尾寫入失敗；保留原始失敗原因與收尾錯誤，必要 cleanup 仍會嘗試執行。
+* [x] 修正多環境值遮罩迴圈的 early return，加入多候選值、重複值與重疊值的回歸測試。
+* [x] 補齊 manifest／result 寫入失敗與狀態順序測試：命令執行前完成 PREPARED 保存，結果成功保存後才可標記 COMPLETED。
+* [x] 實作 exception-safe finalization，涵蓋執行例外、取消、逾時與收尾寫入失敗；保留原始失敗原因與收尾錯誤，必要 cleanup 仍會嘗試執行。
 
 #### 驗收與依賴
 
@@ -674,7 +674,7 @@ Implemented：命令執行前保存設定快照、canonical JSON SHA-256、平�
 
 #### 狀態
 
-Planned。現有證據見 [v1.7.4 完成條件](definition_of_done/definition_of_done_v1.7.4.md) 與 [測試矩陣](test_matrix/test_matrix_v1.7.4.md)。
+Implemented。剩餘驗證包括 Python 3.10 的例外收尾相容性、其他平台及遠端發佈。見 [v1.7.5 完成條件](definition_of_done/definition_of_done_v1.7.5.md) 與 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)。
 
 ### v1.7.6 — Semantic Fingerprint
 
@@ -1644,13 +1644,13 @@ Done
 
 ## 開發優先順序
 
-目前已實作 v1.7.4 Execution Manifest、v1.7.3 設定驗證、裝置 context 與 host environment 引用；例外收尾、平台驗證與發佈仍待完成。接下來的開發優先順序：
+目前已實作 v1.7.5 例外收尾與 manifest 遮罩。接下來的開發優先順序：
 
 ```text
 1. 程序清理的平台驗證與發佈確認
 2. v1.6.2 CLI timeout exit code、平台驗證與發佈
-3. v1.6.3 cleanup 邊界測試與例外收尾
-4. 優先修正 v1.7.x 發佈阻擋缺陷；依序推進 v1.7.5 可靠性、v1.7.6 fingerprint、v1.7.7 provenance、v1.7.8 secret 管理與 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
+3. v1.6.3 cleanup 邊界測試與 Python 3.10 例外收尾相容性
+4. 優先修正 v1.7.x 發佈阻擋缺陷；依序推進 v1.7.6 fingerprint、v1.7.7 provenance、v1.7.8 secret 管理與 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
 5. v1.9 Recorder Lifecycle
 6. v1.10 Hook and Teardown Guarantees
 7. v1.11 Execution Summary

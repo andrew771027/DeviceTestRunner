@@ -40,6 +40,8 @@ even after validation failures. It runs on both supported workflow events.
 See [Pull Request Quality Gate](ci_pull_request_quality_gate.md) for repository
 protection configuration and the current runner-label issue.
 
+The draft [self-hosted workflow](ci_self_hosted_runner.md) runs on manual dispatch and targets labeled Linux and macOS workstations. Its remote execution remains unverified.
+
 ## Local Development
 
 Code Quality and integration tests use Python 3.14. Unit compatibility testing

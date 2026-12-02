@@ -255,7 +255,7 @@ class DeviceTestRunner:
         # Persist only phase/type, never arbitrary exception messages (may contain secrets).
         try:
 
-            manifest["status"] = ("FAILED",)
+            manifest["status"] = "FAILED"
             manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
             manifest["errors"] = [
                 {"phase": phase, "type": type(exc).__name__} for phase, exc in errors

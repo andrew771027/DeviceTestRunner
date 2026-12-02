@@ -1,15 +1,26 @@
 import json
+import shlex
+import sys
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import shlex
-import sys
+import yaml
 
 import runner.runner as module
+from runner.artifact import ArtifactManager
+from runner.artifact_validator import ArtifactValidator
 from runner.cancellation import CancellationReason, CancellationToken
 from runner.config import ConfigLoader
+from runner.executor import SubprocessExecutor
+from runner.failure import FailureClassifier
 from runner.manifest import _redact
+from runner.process import ProcessTerminator
+from runner.reporter import JsonReporter
+from runner.runner import DeviceTestRunner
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+
 
 def write_yaml(
     tmp_path,
@@ -103,18 +114,29 @@ def write_yaml(
 
     return file
 
+
 @pytest.mark.parametrize(
-    "text, env ,expected",
+    "text,env,expected",
     [
-        ("alpha beta alpha", {"A": "alpha", "B": "beta"}, '[REDACTED:env.A] [REDACTED:env.B] [REDACTED:env.A]'),
-        ("abc", {"A": "abc", "B": "abc"}, '[REDACtED:env.A,env.B]'),
-        ("abc123xyz", {"A": "abc123", "B":"123xyz"}, '[REDACTED:env.A,env.B]'),
-        ("ababa", {"A", "aba"}, '[REDACTED:env.A]'),
-        ("abc", {"A": ""}, 'abc'),
-    ]
+        (
+            "alpha beta alpha",
+            {"A": "alpha", "B": "beta"},
+            "[REDACTED:env.A] [REDACTED:env.B] [REDACTED:env.A]",
+        ),
+        ("abc", {"A": "abc", "B": "abc"}, "[REDACTED:env.A,env.B]"),
+        ("abc123xyz", {"A": "abc123", "B": "123xyz"}, "[REDACTED:env.A,env.B]"),
+        ("ababa", {"A": "aba"}, "[REDACTED:env.A]"),
+        ("abc", {"A": ""}, "abc"),
+    ],
 )
 def test_redaction(text, env, expected):
+    """
+    Given nested strings and parameterized environment values.
+    When the values are redacted.
+    Then the exact placeholders or unchanged string match the expected output.
+    """
     assert _redact({"nested": [text]}, env) == {"nested": [expected]}
+
 
 @pytest.fixture
 def case(tmp_path):
@@ -133,57 +155,84 @@ def case(tmp_path):
     )
 
     return runner, config
-    
+
 
 def manifest(tmp_path):
     return json.loads(next(tmp_path.glob("runs/**/execution_manifest.json")).read_text())
 
+
 def test_prepared_failure_blocks_all_commands(case, monkeypatch):
+    """
+    Given an initial manifest save that raises OSError.
+    When the runner starts.
+    Then the save error propagates before any lifecycle stage runs.
+    """
     runner, config = case
-    
-    def fail fail(*args, **kwargs):
+
+    def fail(*args, **kwargs):
         raise OSError("disk")
-    
+
     monkeypatch.setattr(module, "save_manifest", fail)
     monkeypatch.setattr(runner, "_run_stage", lambda **kwargs: pytest.fail("command started"))
 
     with pytest.raises(OSError, match="disk"):
         runner.run(config)
 
+
 def test_order(case, monkeypatch, tmp_path):
+    """
+    Given a normal local run with save and stage probes.
+    When the lifecycle and report finish.
+    Then stages see PREPARED and a readable PASSED report precedes COMPLETED.
+    """
     runner, config = case
-    
+
     original = runner._run_stage
 
     def stage(**kwargs):
         assert manifest(tmp_path)["status"] == "PREPARED"
         return original(**kwargs)
-    
+
     monkeypatch.setattr(runner, "_run_stage", stage)
     save = module.save_manifest
 
     def checked(data, directory):
         if data["status"] == "COMPLETED":
-            assert json.loads((directory/"result.json").read_text())["summary"]["status"] == "PASSED"
+            assert (
+                json.loads((directory / "result.json").read_text())["summary"]["status"] == "PASSED"
+            )
         return save(data, directory)
 
     monkeypatch.setattr(module, "save_manifest", checked)
 
     assert runner.run(config).passed
 
+
 def test_result_write_failure(case, monkeypatch, tmp_path):
+    """
+    Given a reporter that raises OSError.
+    When the runner attempts to save the result.
+    Then the error propagates and the persisted manifest is FAILED.
+    """
     runner, config = case
 
     def fail(**kwargs):
         raise OSError("result disk")
-    
+
+    monkeypatch.setattr(runner.reporter, "save", fail)
+
     with pytest.raises(OSError, match="result disk"):
         runner.run(config)
-    
+
     assert manifest(tmp_path)["status"] == "FAILED"
 
 
 def test_completion_write_failure(case, monkeypatch, tmp_path):
+    """
+    Given successful preparation and failures on both later manifest writes.
+    When the runner finalizes a normal run.
+    Then two exceptions are grouped and PREPARED remains alongside result.json.
+    """
     runner, config = case
 
     save = module.save_manifest
@@ -192,17 +241,24 @@ def test_completion_write_failure(case, monkeypatch, tmp_path):
         if data["status"] != "PREPARED":
             raise OSError("manifest disk")
         return save(data, directory)
-    
+
     monkeypatch.setattr(module, "save_manifest", fail)
 
     with pytest.raises(ExceptionGroup) as error:
-        runner.run(cnofig)
-    
+        runner.run(config)
+
     assert len(error.value.exceptions) == 2
     assert manifest(tmp_path)["status"] == "PREPARED"
     assert list(tmp_path.glob("runs/**/result.json"))
 
+
 def test_execution_and_cleanup_errors(case, monkeypatch, tmp_path):
+    """
+    Given exceptions in scenario and teardown.
+    When the runner attempts cleanup.
+    Then global teardown runs and both original errors propagate without
+    their messages in the FAILED manifest.
+    """
     runner, config = case
 
     calls = []
@@ -212,82 +268,111 @@ def test_execution_and_cleanup_errors(case, monkeypatch, tmp_path):
     secondary = OSError("teardown secret")
 
     def stage(**kwargs):
-        name = kwargs["stage"] 
+        name = kwargs["stage"]
         calls.append(name)
-        
+
         if name == "scenario":
             raise primary
         if name == "teardown":
             raise secondary
-        
+
         return True
-    
+
     monkeypatch.setattr(runner, "_run_stage", stage)
-    
+
     with pytest.raises(ExceptionGroup) as error:
         runner.run(config)
-    
+
     assert error.value.exceptions == (primary, secondary)
     assert calls[-2:] == ["teardown", "global_teardown"]
     assert manifest(tmp_path)["status"] == "FAILED"
     assert "execution secret" not in json.dumps(manifest(tmp_path))
-    assert "teardown serect" not in json.dumps(manifest(tmp_path))
+    assert "teardown secret" not in json.dumps(manifest(tmp_path))
+
 
 @pytest.mark.parametrize(
     "reason",
     [
         CancellationReason.USER_REQUEST,
         CancellationReason.RUN_TIMEOUT,
-    ]
+    ],
 )
 def test_cancelled_cleanup(case, monkeypatch, tmp_path, reason):
+    """
+    Given a scenario that cancels the run token for a parameterized reason.
+    When the runner executes cleanup.
+    Then both stages use an active cleanup token and the manifest records the returned status.
+    """
     runner, config = case
-    token = CancellationToken() 
+    token = CancellationToken()
     calls = []
-    
+
     def stage(**kwargs):
         calls.append(kwargs["stage"])
 
         if kwargs["stage"] == "scenario":
             token.cancel(reason)
-        
+
         if kwargs["stage"] in ("teardown", "global_teardown"):
-            assert not kwargs["cancellaiton_token"].is_cancelled
-        
+            assert not kwargs["cancellation_token"].is_cancelled
+
         return True
-    
+
     monkeypatch.setattr(runner, "_run_stage", stage)
 
-    result = runner.run(config,token)
+    result = runner.run(config, token)
 
     assert not result.passed
     assert calls[-2:] == ["teardown", "global_teardown"]
     assert manifest(tmp_path)["status"] == "COMPLETED"
     assert manifest(tmp_path)["result_status"] == result.summary.status
 
+
 def test_real_watchdog_timeout(case, tmp_path):
+    """
+    Given a sleeping subprocess and a cleanup command that creates a marker.
+    When the run watchdog expires.
+    Then the report marks the timeout, cleanup creates the marker, and the manifest is COMPLETED.
+    """
     runner, config = case
-    
+
     step = config.lifecycle.scenario.steps[0]
 
-    sleep = f'{shlex.quote(sys.executable)} -c "import time; time.sleep(5)'
+    sleep = f'{shlex.quote(sys.executable)} -c "import time; time.sleep(5)"'
 
-    maker = tmp_path / "cleaned"
+    marker = tmp_path / "cleaned"
 
-    cleanup = replace(step, name="cleanup", command=f"{shlex.quote(sys.executable)} -c "+shlex.quote(f"from pathlib import Path;
-    Path({str(maker)!r}).touch()"),)
+    cleanup = replace(
+        step,
+        name="cleanup",
+        command=f"{shlex.quote(sys.executable)} -c "
+        + shlex.quote(f"from pathlib import Path; Path({str(marker)!r}).touch()"),
+    )
 
-    config = replace(config, run_timeout_seconds=0.3, lifecycle=replace(config.lifecycle,
-    scenario=replace(conifg.lifecycle.scenario, steps=[replace(step, command=sleep)]),
-    global_teardown=repalce(config.lifecycle.global_teardown, steps=[cleanup])))
+    config = replace(
+        config,
+        run_timeout_seconds=0.3,
+        lifecycle=replace(
+            config.lifecycle,
+            scenario=replace(config.lifecycle.scenario, steps=[replace(step, command=sleep)]),
+            global_teardown=replace(config.lifecycle.global_teardown, steps=[cleanup]),
+        ),
+    )
 
     result = runner.run(config)
 
     assert not result.passed
-    assert maker.exists()
+    assert result.metadata.run_timed_out
+    assert marker.exists()
     assert manifest(tmp_path)["status"] == "COMPLETED"
 
+
 def test_atomic_replace_failure_preserves_old_file(tmp_path, monkeypatch):
+    """
+    Given an existing JSON result and a failing os.replace.
+    When the writer tries to replace the result.
+    Then the prior JSON stays readable and the temporary file is removed.
+    """
     import runner.manifest as m
 
     target = tmp_path / "result.json"
@@ -296,11 +381,11 @@ def test_atomic_replace_failure_preserves_old_file(tmp_path, monkeypatch):
 
     def fail(*args):
         raise OSError("replace failed")
-    
+
     monkeypatch.setattr(m.os, "replace", fail)
 
     with pytest.raises(OSError):
         m.atomic_json_write({"new": True}, target)
-    
+
     assert json.loads(target.read_text()) == {"old": True}
     assert not list(tmp_path.glob("*.tmp"))

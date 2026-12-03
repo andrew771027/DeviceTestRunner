@@ -35,7 +35,7 @@ The coverage job in [ci.yml](../../.github/workflows/ci.yml) uses Ubuntu and Pyt
 
 The upload step runs with `if: always()`, uploads artifacts/coverage/ as coverage-python-3.12, retains it for 14 days and warns if files are missing. A failed test or threshold can still leave downloadable reports; upload success does not mean tests passed.
 
-Other CI jobs run unit tests on Python 3.11, 3.12 and 3.13, and integration tests on Python 3.14. The integration artifact is currently named integration-python-3.12 despite that job's Python 3.14 setting; inspect workflow configuration when interpreting artifact names. Code Quality uses Python 3.14 and pre-commit.
+Other CI jobs run unit tests on Python 3.11–3.14, and integration tests on Python 3.14. The integration artifact is currently named integration-python-3.12 despite that job's Python 3.14 setting; inspect workflow configuration when interpreting artifact names. Code Quality uses Python 3.14 and pre-commit.
 
 ## Quality gate integration
 

@@ -17,7 +17,7 @@ v1.6.3 的 token 身分比較、Bash fixture 與 AST 檢查見 [對應案例](#v
 
 v1.7.2 的一次綁定、負向例外與真實 subprocess 案例見 [對應案例](#v1-7-2)。
 
-v1.7.4 的 canonical JSON 雜湊 oracle、落盤快照與成功覆寫案例見 [對應案例](#v1-7-4)。
+v1.7.4 的雜湊與落盤快照見 [Execution Manifest](#v1-7-4)。v1.7.5 的寫入失敗注入、例外群組與實際 watchdog 見 [Safe Finalization](#v1-7-5)。
 
 ## 工具與用法
 
@@ -35,6 +35,7 @@ v1.7.4 的 canonical JSON 雜湊 oracle、落盤快照與成功覆寫案例見 [
 | `pytest.raises()` | 例外檢查工具 | 驗證操作拋出指定例外 | [v1.2.0](#v1-2-0)；[v1.6.1](#v1-6-1) 的 KeyboardInterrupt |
 | `shlex.quote()`、`repr()` | 標準函式庫／內建函式 | 分別處理 shell 參數與 Python 字串常值 | [v1.6.2 命令引用](#v1-6-2-command-quoting) |
 | `hashlib.sha256()`、明確 JSON bytes | 標準函式庫與測試 oracle | 獨立計算預期 canonical digest | [v1.7.4](#v1-7-4) |
+| `pytest.raises(ExceptionGroup)`、`dataclasses.replace()` | pytest 與標準函式庫 | 檢查多個原始例外，為 watchdog 測試替換巢狀設定 | [v1.7.5](#v1-7-5) |
 | 模擬時鐘 | 測試技巧 | 由測試推進時間，不必真的等待 | [v1.6.0](#v1-6-0) |
 | `pytest.approx()` | 比較工具 | 容許浮點數計算的小誤差 | [v1.6.0](#v1-6-0) |
 | `@pytest.mark.retry` 等 | 自訂 marker | 將測試分類，方便選擇執行 | [v1.5.0](#v1-5-0) |
@@ -133,6 +134,7 @@ python -m pytest -k timeout -v
 | --- | --- | --- |
 | [v1.7.3](#v1-7-3) | Schema mutations, Cartesian parameterization, error aggregation and loader integration | [Test matrix](test_matrix/test_matrix_v1.7.3.md) |
 | [v1.7.4](#v1-7-4) | Canonical digest oracle, real subprocess snapshot checks and atomic overwrite | [Test matrix](test_matrix/test_matrix_v1.7.4.md) |
+| [v1.7.5](#v1-7-5) | Failure injection, exception groups and local watchdog cleanup | [Test matrix](test_matrix/test_matrix_v1.7.5.md) |
 | [v1.7.2](#v1-7-2) | 一次綁定、parametrize 無效 serial、monkeypatch 快照與 subprocess context | [Test matrix](test_matrix/test_matrix_v1.7.2.md) |
 | [v1.7.1](#v1-7-1) | monkeypatch host 隔離、明確 environ mapping、快照斷言、執行前失敗與 JSON metadata | [Test matrix](test_matrix/test_matrix_v1.7.1.md) |
 | [v1.7.0](#v1-7-0) | Scalar 型別斷言、參數化、真實 YAML／subprocess／CSV／JSON、不可變 config | [Test matrix](test_matrix/test_matrix_v1.7.0.md) |
@@ -652,3 +654,20 @@ poetry run pytest -q
 ```
 
 以上是操作命令；本次實際結果記於 [完成條件](definition_of_done/definition_of_done_v1.7.4.md)。目前沒有 tests/test_unit/test_manifest_hashing.py；canonical hashing 案例位於 test_execution_manifest.py。
+
+<a id="v1-7-5"></a>
+
+## v1.7.5 — Execution Reliability and Safe Finalization
+
+`tests/test_unit/test_safe_finalization.py` 的 `case` fixture 在 `tmp_path` 建立可由 ConfigLoader 載入的設定，再組裝實際 Runner 元件。遮罩與取消原因用 `pytest.mark.parametrize` 覆蓋多組輸入。
+
+- 用 `monkeypatch.setattr` 取代 reporter 或 manifest writer，注入 `OSError`。若要檢查順序，保留原函式並在委派前讀取磁碟上的 JSON。
+- 用 `pytest.raises(ExceptionGroup) as error` 取得例外群組，再檢查 `error.value.exceptions`。執行與 teardown 同時失敗的案例比對原始例外物件。
+- 以 `dataclasses.replace` 調整巢狀設定，用 `sys.executable` 啟動等待中的子程序。watchdog 觸發後，以報告 metadata 與 cleanup marker 驗證行為；這個案例使用真實 subprocess。
+- 測試原子替換失敗時，只替換 `os.replace`。先建立舊檔，再檢查錯誤發生後的原始內容與暫存檔清理。
+
+```bash
+poetry run pytest -q tests/test_unit/test_safe_finalization.py tests/test_unit/test_execution_manifest.py
+```
+
+這些案例需要 Python 3.11 以上的例外群組 API。[CI 單元測試矩陣](ci/ci_matrix_testing.md) 會安排 Python 3.11 至 3.14 各自執行整個單元 suite。覆蓋範圍見 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)，實際執行紀錄見 [完成條件](definition_of_done/definition_of_done_v1.7.5.md)。

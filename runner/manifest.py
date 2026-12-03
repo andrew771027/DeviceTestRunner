@@ -13,6 +13,7 @@ SCHEMA_VERSION = 1
 
 
 def _canonical(value: Any) -> bytes:
+    """Serialize a value to stable UTF-8 JSON bytes for fingerprinting."""
     return json.dumps(
         value,
         sort_keys=True,
@@ -23,10 +24,10 @@ def _canonical(value: Any) -> bytes:
 
 
 def _redact(value: Any, environment: Mapping[str, str]) -> Any:
-    """Conservatively redact all nonempty env values used in this run.
+    """Mask nonempty environment values in strings nested in dicts and lists.
 
-    This is defense-in-depth, NOT a guarantee of secret-free artifacts:
-    literal secrets and transformed values cannot be recognized.
+    Each overlapping region gets one placeholder listing the matching variable
+    names. Literal secrets and transformed values may remain.
     """
     if isinstance(value, dict):
         return {k: _redact(v, environment) for k, v in value.items()}
@@ -35,11 +36,32 @@ def _redact(value: Any, environment: Mapping[str, str]) -> Any:
         return [_redact(v, environment) for v in value]
 
     if isinstance(value, str):
-        for key, val in sorted(environment.items(), key=lambda pair: -len(pair[1])):
-            if val and val in value:
-                value = value.replace(val, f"[REDACTED:env.{key}]")
-            return value
-
+        spans = []
+        for key, val in sorted(environment.items()):
+            if not val:
+                continue
+            start = value.find(val)
+            while start != -1:
+                spans.append((start, start + len(val), key))
+                start = value.find(val, start + 1)
+        merged = []
+        for start, end, key in sorted(spans):
+            if merged and start < merged[-1][1]:
+                old_start, old_end, keys = merged[-1]
+                merged[-1] = (old_start, max(end, old_end), keys | {key})
+            else:
+                merged.append((start, end, {key}))
+        parts = []
+        cursor = 0
+        for start, end, keys in merged:
+            parts.extend(
+                (
+                    value[cursor:start],
+                    "[REDACTED:env." + ",env.".join(sorted(keys)) + "]",
+                )
+            )
+            cursor = end
+        return "".join(parts) + value[cursor:]
     return value
 
 
@@ -51,6 +73,12 @@ def build_manifest(
     run_dir: Path,
     runner_version: str,
 ) -> dict[str, Any]:
+    """Build the PREPARED execution manifest from two dataclass configs.
+
+    The original config identifies environment references. Both configs are
+    masked before fingerprinting, and the manifest includes the masked resolved
+    snapshot. Raise TypeError if either config is not a dataclass.
+    """
     if not is_dataclass(original_config) or not is_dataclass(resolved_config):
         raise TypeError("manifest requires dataclass configs")
 
@@ -98,15 +126,19 @@ def build_manifest(
 
 
 def save_manifest(manifest: dict[str, Any], run_dir: Path) -> Path:
-    """Atomically replace execution_manifest.json on the same filesystem."""
-    run_dir = Path(run_dir)
+    """Atomically write execution_manifest.json in run_dir and return its path."""
+    return atomic_json_write(manifest, Path(run_dir) / "execution_manifest.json")
 
-    target = run_dir / "execution_manifest.json"
 
+def atomic_json_write(manifest: dict[str, Any], target: Path) -> Path:
+    """Atomically write JSON to target and return its path.
+
+    Flush and sync a temporary file in the target directory before replacing
+    the target. Remove the temporary file if writing or replacing fails.
+    """
+    run_dir = target.parent
     temp_name: str | None = None
-
     try:
-
         with tempfile.NamedTemporaryFile(
             "w",
             encoding="utf-8",
@@ -115,27 +147,13 @@ def save_manifest(manifest: dict[str, Any], run_dir: Path) -> Path:
             suffix=".tmp",
             delete=False,
         ) as f:
-
             temp_name = f.name
-
-            json.dump(
-                manifest,
-                f,
-                indent=2,
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-
+            json.dump(manifest, f, indent=2, ensure_ascii=False, sort_keys=True)
             f.write("\n")
-
             f.flush()
-
             os.fsync(f.fileno())
-
         os.replace(temp_name, target)
-
         return target
-
     finally:
         if temp_name and os.path.exists(temp_name):
             os.unlink(temp_name)

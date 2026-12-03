@@ -6,7 +6,7 @@
 
 Device Test Runner 使用 YAML 定義裝置測試流程，執行既有的 Bash、Python、ADB 等命令，並保存每次執行的輸出與 JSON 報告。它負責安排測試步驟、驗證輸出檔案，以及依設定重試失敗步驟；裝置操作仍由你的腳本處理。
 
-目前版本為 **v1.7.4**。支援五階段測試流程、整次執行、清理範圍與步驟逾時、選擇性重試、輸出檔案驗證、程序群組清理、Ctrl+C 取消、靜態變數替換與 host 環境變數引用與裝置 runtime context。
+目前版本為 **v1.7.5**。支援五階段測試流程、整次執行、清理範圍與步驟逾時、選擇性重試、輸出檔案驗證、程序群組清理、Ctrl+C 取消、靜態變數替換與 host 環境變數引用與裝置 runtime context。
 
 ## 解決的痛點
 
@@ -49,37 +49,37 @@ DeviceTestRunner
 | `tests/` | 專案自動化測試 |
 | `docs/` | 架構、測試、驗收與版本文件 |
 
-詳細介面與執行流程見 [v1.7.4 架構](docs/architecture/architecture_v1.7.4.md)。
+詳細介面與執行流程見 [v1.7.5 架構](docs/architecture/architecture_v1.7.5.md)。
 
 ## 安裝
 
-需要 Python 3.10+。程序群組清理使用 POSIX signal API；目前本機驗證為 macOS，沒有 Windows 支援驗證。
+需要 Python 3.11 以上、4.0 以下。程序群組清理使用 POSIX signal API。v1.7.5 的本機驗證環境為 macOS，平台驗證範圍見 [完成條件](docs/definition_of_done/definition_of_done_v1.7.5.md)。
 
-### CI v0.8：從 GitHub Release 安裝
+### 從 GitHub Release 安裝
 
-Release 成功後，從 [GitHub Releases](https://github.com/andrew771027/DeviceTestRunner/releases) 的對應版本下載 `.whl`。在下載目錄建立虛擬環境並安裝，以下 `1.7.4` 請替換為實際已發佈的套件版本：
+Release 成功後，從 [GitHub Releases](https://github.com/andrew771027/DeviceTestRunner/releases) 的對應版本下載 `.whl`。在下載目錄建立虛擬環境並安裝，以下 `1.7.5` 請替換為實際已發佈的套件版本：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install ./devicetestrunner-1.7.4-py3-none-any.whl
+python -m pip install ./devicetestrunner-1.7.5-py3-none-any.whl
 python -I -c "import runner; print(runner.__file__)"
 ```
 
 GitHub Release 附件是安裝來源；Actions artifact 是暫存建置產物。流程見 [Release Pipeline](docs/ci/ci_release.md)。
 
-### CI v0.9：從 PyPI 安裝
+### 從 PyPI 安裝
 
 對應版本成功發佈到 PyPI 後，在已啟用的虛擬環境使用 pip 安裝，不需 clone 專案或安裝 Poetry：
 
 ```bash
-python -m pip install "devicetestrunner==1.7.4"
+python -m pip install "devicetestrunner==1.7.5"
 python -I -c "import runner; print(runner.__file__)"
 ```
 
-請將 `1.7.4` 替換為實際已發佈的套件版本。CI v0.8／v0.9 是發佈流程階段，與套件版本分開；上述方式以對應發佈成功為前提，目前尚未確認端到端發佈成功。PyPI 流程見 [Trusted Publishing](docs/ci/ci_pypi_trusted_publish.md)。
+請將 `1.7.5` 替換為實際已發佈的套件版本。PyPI 發佈流程與目前的驗證狀態見 [Trusted Publishing](docs/ci/ci_pypi_trusted_publish.md)。
 
-目前 wheel 只包含 `runner` Python 套件，未包含根目錄的 `main.py`、`configs/` 與 `scripts/`，也尚未註冊 `device-test-runner` CLI。安裝後可透過 Python API 使用；下方快速開始仍須使用原始碼 checkout。正式 CLI 規劃見 [Roadmap v1.7.5](docs/roadmap.md#v175--installable-cli)。
+目前 wheel 只包含 `runner` Python 套件，未包含根目錄的 `main.py`、`configs/` 與 `scripts/`，也尚未註冊 `device-test-runner` CLI。安裝後可透過 Python API 使用；下方快速開始仍須使用原始碼 checkout。正式 CLI 規劃見 [Roadmap v1.8](docs/roadmap.md#v18--installable-cli)。
 
 ### 從原始碼安裝與開發
 
@@ -141,7 +141,7 @@ poetry run python main.py --config configs/advance_sample.yaml
 
 `configs/demo.yaml` 是特定 macOS Android 工作站範例，使用外部 android-environment／android-cookbook 絕對路徑；需替換路徑並準備 JDK、SDK、ADB 與專用 emulator host。`poetry run make demo` 會建置 APK、操作 emulator，最後停止並刪除指定 AVD；不屬於無裝置入門範例。
 
-每次執行會在 run directory 保存 `execution_manifest.json`，記錄解析後設定、設定雜湊與執行狀態。`COMPLETED` 代表結果已保存，測試是否成功仍須讀取 `result_status` 或 `result.json`。遮罩與指紋限制見 [Execution Manifest](docs/variables/executioin_manifest.md)。
+開始執行命令前，Runner 會在 run directory 保存 `execution_manifest.json`，記錄解析後設定、設定雜湊與執行狀態。`COMPLETED` 代表結果已保存，測試是否成功仍須讀取 `result_status` 或 `result.json`。執行或收尾拋出例外時，Runner 會嘗試標記 `FAILED`；先查看 manifest 的 `errors` 與當次日誌。遮罩、指紋與寫入失敗的判讀見 [Execution Manifest](docs/variables/executioin_manifest.md)。
 
 ## 執行專案測試
 
@@ -175,13 +175,13 @@ poetry run pytest -m cancelled
 poetry run pytest -m artifact
 ```
 
-測試工具與撰寫方式見 [測試指南](docs/test_guide.md)；覆蓋範圍與驗證紀錄見 [測試矩陣](docs/test_matrix/test_matrix_v1.7.4.md) 與 [完成條件](docs/definition_of_done/definition_of_done_v1.7.4.md)。
+測試工具與撰寫方式見 [測試指南](docs/test_guide.md)；覆蓋範圍與驗證紀錄見 [測試矩陣](docs/test_matrix/test_matrix_v1.7.5.md) 與 [完成條件](docs/definition_of_done/definition_of_done_v1.7.5.md)。
 
 ## 持續整合
 
-[CI workflow](.github/workflows/ci.yml) 會在 push 至 `main` 或建立以 `main` 為目標的 pull request 時執行。流程安裝 Python、Poetry 與專案依賴後，執行 pytest。
+[CI workflow](.github/workflows/ci.yml) 會在 push 至 `main` 或建立以 `main` 為目標的 pull request 時執行。流程在 Ubuntu 以 Python 3.11 至 3.14 執行單元測試，以 3.12 檢查覆蓋率，並以 3.14 執行整合測試與 pre-commit。四項檢查都成功時，PR Quality Gate 才會通過。詳見 [CI 指南](docs/ci/ci.md)。
 
-在本機執行相同的測試：
+在本機以目前的 Poetry 環境執行完整 pytest 測試：
 
 ```bash
 poetry install
@@ -211,10 +211,10 @@ poetry run pytest
 | [Process Lifecycle](docs/process_lifecycle.md) | 程序清理行為與限制 |
 | [Cancellation-Aware Cleanup](docs/cancellation_aware_cleanup.md) | v1.6.3 cleanup scope、逾時、partial artifacts 與報告優先順序 |
 | [提交檢查清單](CommitManual.md) | 提交、發佈與文件維護流程 |
-| [架構 v1.7.4](docs/architecture/architecture_v1.7.4.md) | 元件、取消路由、報告欄位與相容性 |
+| [架構 v1.7.5](docs/architecture/architecture_v1.7.5.md) | 元件、取消路由、報告欄位與相容性 |
 | [測試指南](docs/test_guide.md) | Pytest 工具、fixture、Mock 與各版用法 |
-| [測試矩陣 v1.7.4](docs/test_matrix/test_matrix_v1.7.4.md) | 功能對應的測試與覆蓋限制 |
-| [驗收條件 v1.7.4](docs/acceptance_criteria/acceptance_criteria_v1.7.4.md) | 可觀察的預期行為 |
-| [完成條件 v1.7.4](docs/definition_of_done/definition_of_done_v1.7.4.md) | 驗證紀錄與待完成的發佈項目 |
+| [測試矩陣 v1.7.5](docs/test_matrix/test_matrix_v1.7.5.md) | 功能對應的測試與覆蓋限制 |
+| [驗收條件 v1.7.5](docs/acceptance_criteria/acceptance_criteria_v1.7.5.md) | 可觀察的預期行為 |
+| [完成條件 v1.7.5](docs/definition_of_done/definition_of_done_v1.7.5.md) | 驗證紀錄與待完成的發佈項目 |
 
 `docs/` 內的舊版文件保留當時的設計與介面，使用時請確認版本。

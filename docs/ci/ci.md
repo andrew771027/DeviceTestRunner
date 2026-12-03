@@ -18,7 +18,7 @@ Validation jobs run independently and feed the aggregate gate:
 
 ```text
 Code Quality ───────────────────────┐
-Unit Tests (Python 3.11/3.12/3.13) ──┤
+Unit Tests (Python 3.11–3.14) ──┤
 Coverage (Python 3.12) ──────────────┼── PR Quality Gate
 Integration Tests (Python 3.14) ────┘
 ```
@@ -26,7 +26,7 @@ Integration Tests (Python 3.14) ────┘
 | Job ID | Validation |
 | --- | --- |
 | `code-quality` | pre-commit on Python 3.14 |
-| `unit-tests` | Unit tests on Python 3.11, 3.12 and 3.13; `fail-fast: false` |
+| `unit-tests` | Unit tests on Python 3.11–3.14; `fail-fast: false` |
 | `coverage` | Unit tests with runner coverage on Python 3.12; minimum 80% |
 | `integration-tests` | Integration tests on Python 3.14 |
 | `pr-quality-gate` | Require all four upstream jobs to report `success` |
@@ -40,10 +40,12 @@ even after validation failures. It runs on both supported workflow events.
 See [Pull Request Quality Gate](ci_pull_request_quality_gate.md) for repository
 protection configuration and the current runner-label issue.
 
+The draft [self-hosted workflow](ci_self_hosted_runner.md) runs on manual dispatch and targets labeled Linux and macOS workstations. Its remote execution remains unverified.
+
 ## Local Development
 
 Code Quality and integration tests use Python 3.14. Unit compatibility testing
-uses Python 3.11–3.13; coverage uses Python 3.12.
+uses Python 3.11–3.14; coverage uses Python 3.12.
 `.pre-commit-config.yaml` selects Python 3.14 for hook environments.
 Poetry 2.x installs dependencies from `poetry.lock`, including pre-commit and pytest.
 

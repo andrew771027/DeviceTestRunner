@@ -10,6 +10,7 @@ from runner.cancellation import CancellationReason, CancellationToken
 from runner.cleanup import CleanupScope
 from runner.executor import SubprocessExecutor
 from runner.failure import FailureClassifier
+from runner.finalization import raise_failures
 from runner.manifest import build_manifest, save_manifest
 from runner.models import (
     ArtifactValidationResult,
@@ -33,7 +34,7 @@ from runner.variables import StaticVariableResolver
 
 
 class DeviceTestRunner:
-    VERSION = "1.7.4"
+    VERSION = "1.7.5"
 
     def __init__(
         self,
@@ -122,20 +123,22 @@ class DeviceTestRunner:
 
         run_watchdog = None
 
-        if config.run_timeout_seconds is not None:
-
-            run_watchdog = RunTimeoutWatchdog(
-                timeout_seconds=config.run_timeout_seconds,
-                cancellation_token=cancellation_token,
-            )
-
-            run_watchdog.start()
+        errors: list[tuple[str, BaseException]] = []
 
         global_setup_success = False
 
         setup_success = False
 
         try:
+
+            if config.run_timeout_seconds is not None:
+
+                run_watchdog = RunTimeoutWatchdog(
+                    timeout_seconds=config.run_timeout_seconds,
+                    cancellation_token=cancellation_token,
+                )
+
+                run_watchdog.start()
 
             #
             # NORMAL LIFECYCLE
@@ -176,59 +179,93 @@ class DeviceTestRunner:
                         cancellation_token=cancellation_token,
                     )
 
+        except BaseException as exc:
+            errors.append(("execution", exc))
+
         finally:
 
             if run_watchdog is not None:
+                try:
 
-                run_watchdog.stop()
+                    run_watchdog.stop()
 
-        #
-        # CLEANUP SCOPE
-        #
+                except BaseException as exc:
+                    errors.append(("watchdog_stop", exc))
 
-        cleanup_summary = self._run_cleanup(
-            config=config,
-            run_dir=run_dir,
-            step_results=step_results,
-            run_setup_completed=global_setup_success,
-        )
+            try:
+                #
+                # CLEANUP SCOPE
+                #
 
-        #
-        # PARTIAL ARTIFACT VALIDATION
-        #
-        artifact_results = self.artifact_validator.validate_all(
-            rules=config.artifact.validation.rules,
-            base_dir=run_dir,
-        )
+                cleanup_summary = self._run_cleanup(
+                    config=config,
+                    run_dir=run_dir,
+                    step_results=step_results,
+                    run_setup_completed=global_setup_success,
+                )
+            except BaseException as exc:
+                errors.append(("cleanup", exc))
 
-        finished_at = datetime.now(timezone.utc)
+        if not errors:
+            try:
+                #
+                # PARTIAL ARTIFACT VALIDATION
+                #
+                artifact_results = self.artifact_validator.validate_all(
+                    rules=config.artifact.validation.rules,
+                    base_dir=run_dir,
+                )
 
-        duration_seconds = time.perf_counter() - started_counter
+                finished_at = datetime.now(timezone.utc)
 
-        run_result = self._build_run_result(
-            config=config,
-            run_dir=run_dir,
-            step_results=step_results,
-            artifact_results=artifact_results,
-            cleanup_summary=cleanup_summary,
-            started_at=started_at,
-            finished_at=finished_at,
-            duration_seconds=duration_seconds,
-            cancellation_token=cancellation_token,
-        )
+                duration_seconds = time.perf_counter() - started_counter
 
-        self.reporter.save(
-            result=run_result,
-            output_dir=str(run_dir),
-        )
+                run_result = self._build_run_result(
+                    config=config,
+                    run_dir=run_dir,
+                    step_results=step_results,
+                    artifact_results=artifact_results,
+                    cleanup_summary=cleanup_summary,
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    duration_seconds=duration_seconds,
+                    cancellation_token=cancellation_token,
+                )
 
-        # Final status is updated only after result.json has been saved.
-        manifest["status"] = "COMPLETED"
-        manifest["result_status"] = str(run_result.summary.status)
-        manifest["finished_at"] = finished_at.isoformat()
-        save_manifest(manifest, run_dir)
+                self.reporter.save(
+                    result=run_result,
+                    output_dir=str(run_dir),
+                )
 
-        return run_result
+            except BaseException as exc:
+                errors.append(("result_finalization", exc))
+
+        if not errors:
+            try:
+                # Final status is updated only after result.json has been saved.
+                manifest["status"] = "COMPLETED"
+                manifest["result_status"] = str(run_result.summary.status)
+                manifest["finished_at"] = finished_at.isoformat()
+                save_manifest(manifest, run_dir)
+
+                return run_result
+            except BaseException as exc:
+                errors.append(("manifest_completion", exc))
+
+        # Persist only phase/type, never arbitrary exception messages (may contain secrets).
+        try:
+
+            manifest["status"] = "FAILED"
+            manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
+            manifest["errors"] = [
+                {"phase": phase, "type": type(exc).__name__} for phase, exc in errors
+            ]
+            save_manifest(manifest, run_dir)
+
+        except BaseException as exc:
+            errors.append(("manifest_failure", exc))
+
+        raise_failures(errors)
 
     def _run_stage(
         self,
@@ -590,11 +627,19 @@ class DeviceTestRunner:
             timeout_seconds=config.cleanup_timeout_seconds,
         )
 
-        cleanup_scope.start()
-
         attempted = False
 
         failed = False
+
+        errors: list[tuple[str, BaseException]] = []
+
+        try:
+
+            cleanup_scope.start()
+
+        except BaseException as exc:
+
+            errors.append(("cleanup_start", exc))
 
         try:
 
@@ -602,47 +647,52 @@ class DeviceTestRunner:
             # teardown only makes sense after
             # setup context was established.
             #
-            if run_setup_completed:
-
-                attempted = True
-
-                teardown_success = self._run_stage(
-                    stage="teardown",
-                    steps=config.lifecycle.teardown.steps,
-                    config=config,
-                    run_dir=run_dir,
-                    step_results=step_results,
-                    stop_on_failure=False,
-                    cancellation_token=cleanup_scope.cancellation_token,
-                )
-
-                if not teardown_success:
-                    failed = True
-
-            #
             # global teardown 永遠 best effort。
             #
 
-            if not cleanup_scope.cancellation_token.is_cancelled:
+            for stage in ("teardown", "global_teardown"):
+
+                if stage == "teardown" and not run_setup_completed:
+
+                    continue
+
+                if cleanup_scope.cancellation_token.is_cancelled:
+
+                    break
 
                 attempted = True
 
-                global_teardown_success = self._run_stage(
-                    stage="global_teardown",
-                    steps=config.lifecycle.global_teardown.steps,
-                    config=config,
-                    run_dir=run_dir,
-                    step_results=step_results,
-                    stop_on_failure=False,
-                    cancellation_token=cleanup_scope.cancellation_token,
-                )
+                try:
 
-                if not global_teardown_success:
+                    success = self._run_stage(
+                        stage=stage,
+                        steps=getattr(config.lifecycle, stage).steps,
+                        config=config,
+                        run_dir=run_dir,
+                        step_results=step_results,
+                        stop_on_failure=False,
+                        cancellation_token=cleanup_scope.cancellation_token,
+                    )
 
-                    failed = True
+                    failed = failed or not success
+
+                except BaseException as exc:
+
+                    errors.append((stage, exc))
+
         finally:
 
-            cleanup_scope.stop()
+            try:
+
+                cleanup_scope.stop()
+
+            except BaseException as exc:
+
+                errors.append(("cleanup_stop", exc))
+
+        if errors:
+
+            raise_failures(errors)
 
         cleanup_token = cleanup_scope.cancellation_token
 

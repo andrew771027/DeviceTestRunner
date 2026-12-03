@@ -1,6 +1,6 @@
 # Device Test Runner 使用手冊
 
-適用版本：v1.7.4。本手冊說明如何設定、執行與判讀測試。安裝步驟見 [README](../README.md#安裝)。
+適用版本：v1.7.5。本手冊說明如何設定、執行與判讀測試。需要 Python 3.11 以上、4.0 以下。安裝步驟見 [README](../README.md#安裝)。
 
 先完成第一個流程，再依需要查閱設定參考。本文的「必填／選填」以 YAML 經 ConfigLoader 載入的行為為準；Python API 的差異另行說明。
 
@@ -435,7 +435,7 @@ YAML 支援 `${{ vars.NAME }}`、`${{ run.dir }}` 、`${{ env.NAME }}` 與三個
 | `CANCELLED` | 使用者取消或取消的 steps | `130` |
 | `TIMED_OUT` | run scope 到期 | 目前為 `0`；自動化需讀取 status |
 
-設定載入失敗或未處理例外不一定產生 result.json。第一次 Ctrl+C 請求取消並進入受控清理；第二次可中斷清理與報告。SIGTERM 未接到取消 token。
+設定載入失敗或未處理例外不一定產生 result.json。第一次 Ctrl+C 請求取消並進入受控清理；第二次會拋出 `KeyboardInterrupt`。Runner 若在受保護階段攔到它，仍會嘗試收尾並重拋；CLI 捕捉單一 `KeyboardInterrupt` 後回傳 130。SIGTERM 未接到取消 token。
 
 ### Failure type 參考
 
@@ -603,7 +603,7 @@ artifacts/
     "device_serial": "demo",
     "device_product": "demo",
     "device_build": "demo",
-    "runner_version": "1.7.4",
+    "runner_version": "1.7.5",
     "started_at": "2026-09-12T00:00:00+00:00",
     "finished_at": "2026-09-12T00:00:01+00:00",
     "cancel_requested": false,
@@ -674,7 +674,7 @@ artifacts/
 | 輸出欄位 | 型別／出現時機 | 意義 |
 | --- | --- | --- |
 | `schema_version` | integer，固定 1 | Manifest 格式版本 |
-| `runner_version` | string | Runner 版本，1.7.4 |
+| `runner_version` | string | Runner 版本，1.7.5 |
 | `created_at` | string | 建立快照的 UTC ISO timestamp |
 | `python_version` | string | 執行中的 Python 版本 |
 | `platform.system`, `platform.machine` | string | 主機平台與架構 |
@@ -682,13 +682,18 @@ artifacts/
 | `source_config_sha256` | string，64 位十六進位 | 遮罩後原始 dataclass 設定的 canonical JSON SHA-256，不是 YAML 原始檔雜湊 |
 | `resolved_config_sha256` | string，64 位十六進位 | 遮罩後解析設定的 canonical JSON SHA-256 |
 | `resolved_config` | object | 整份 RunnerConfig 快照；device、lifecycle 與 artifact.validation 使用解析後值，其他欄位保留設定值 |
-| `status` | string | 首次寫入為 `PREPARED`；reporter 保存成功後為 `COMPLETED` |
-| `result_status` | string，完成時加入 | 同 `result.json` 的 `summary.status` |
-| `finished_at` | string，完成時加入 | 同報告 metadata 的 UTC 結束時間 |
+| `status` | string | 首次寫入為 `PREPARED`；結果保存成功後更新為 `COMPLETED`；執行或收尾拋出例外時嘗試更新為 `FAILED` |
+| `result_status` | string，嘗試完成時加入 | 同 `result.json` 的 `summary.status` |
+| `finished_at` | string，完成或失敗時加入 | `COMPLETED` 使用報告的 UTC 結束時間；`FAILED` 使用嘗試寫入失敗狀態的時間 |
+| `errors` | list[object]，失敗時加入 | 每筆記錄例外階段 `phase` 與類別名稱 `type`，省略例外訊息 |
 | `notes` | list[string] | 指紋與敏感資訊限制 |
 
-`COMPLETED` 不代表測試通過；正常回傳的失敗、取消或逾時也會完成 manifest。解析失敗時不產生 manifest；run directory 可能已建立。異常、程序中斷或 reporter 失敗可能留下 `PREPARED`。最後一次 manifest 寫入失敗會向呼叫端拋出例外，此時 result.json 可能已存在。
+`COMPLETED` 表示 `result.json` 已保存。請用 `result_status` 或報告的 `summary.status` 判斷測試通過、失敗、取消或逾時。`FAILED` 表示 Runner 的執行或收尾拋出例外。若報告已保存，但寫入 `COMPLETED` 失敗，`FAILED` 可同時帶有 `result_status`，同目錄也可保留 `result.json`。
+
+初始 `PREPARED` 保存失敗時，Runner 直接拋出例外，命令尚未啟動。程序突然終止或寫入 `FAILED` 也失敗時，磁碟上可能仍是 `PREPARED`。Runner 會重拋單一例外，多個例外則以例外群組傳回。Python 3.11+ 才提供這條路徑使用的例外 API。
+
+狀態流程圖與功耗測試的判讀範例見 [Execution Manifest 指南](variables/executioin_manifest.md#reading-manifest-and-report-status)。
 
 雜湊使用排序鍵、無多餘空白、UTF-8（不轉義 Unicode）的 JSON；不能序列化的值以 `str` 表示。原始設定本身不存入 manifest，僅保留其雜湊。解析後路徑若含 run.dir，不同 run 的 resolved hash 可不同。相同雜湊不保證裝置狀態、外部腳本或工具版本相同。
 
-遮罩只考慮原始設定中 `${{ env.NAME }}` 引用的非空環境值。目前每個字串只處理依值長度排序的第一個候選值，因此多環境變數不保證全部遮罩。literal、轉換後的值、result.json 與 stdout／stderr 亦不保證遮罩。完整契約與限制見 [Execution Manifest](variables/executioin_manifest.md)。
+遮罩會在設定快照的字串值搜尋原始設定中 `${{ env.NAME }}` 引用的所有非空環境值，並以 `[REDACTED:env.NAME]` 標記。重疊區段合併成一個標記，名稱依排序列出，例如 `[REDACTED:env.A,env.B]`。設定鍵、未引用或轉換後的值，以及 `result.json` 和 stdout／stderr 在此遮罩範圍之外。完整契約見 [Execution Manifest](variables/executioin_manifest.md)。

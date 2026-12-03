@@ -24,7 +24,8 @@ GitHub Actions
      ├── Unit Tests
      │    ├── Python 3.11
      │    ├── Python 3.12
-     │    └── Python 3.13
+     │    ├── Python 3.13
+     │    └── Python 3.14
      ├── Coverage
      └── Integration Tests
              │
@@ -165,7 +166,7 @@ This keeps the merge policy stable while allowing the CI implementation to evolv
 The workflow runs on pushes to `main` and pull requests targeting `main`.
 Pushes to other branches do not trigger it. There are no path filters.
 Code Quality and Integration Tests use Python 3.14; Coverage uses Python 3.12.
-Unit Tests use the Python 3.11/3.12/3.13 matrix. All matrix entries must succeed
+Unit Tests use the Python 3.11–3.14 matrix. All matrix entries must succeed
 for the `unit-tests` dependency to succeed.
 
 Required workflows should not be configured in a way that causes them to disappear for normal pull requests.

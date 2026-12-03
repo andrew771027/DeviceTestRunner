@@ -1,6 +1,6 @@
 # Device Test Runner 使用手冊
 
-適用版本：v1.7.5。本手冊說明如何設定、執行與判讀測試。安裝步驟見 [README](../README.md#安裝)。
+適用版本：v1.7.5。本手冊說明如何設定、執行與判讀測試。需要 Python 3.11 以上、4.0 以下。安裝步驟見 [README](../README.md#安裝)。
 
 先完成第一個流程，再依需要查閱設定參考。本文的「必填／選填」以 YAML 經 ConfigLoader 載入的行為為準；Python API 的差異另行說明。
 

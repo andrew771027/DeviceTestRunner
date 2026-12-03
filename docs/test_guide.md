@@ -670,4 +670,4 @@ poetry run pytest -q
 poetry run pytest -q tests/test_unit/test_safe_finalization.py tests/test_unit/test_execution_manifest.py
 ```
 
-覆蓋範圍見 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)，實際執行紀錄見 [完成條件](definition_of_done/definition_of_done_v1.7.5.md)。
+這些案例需要 Python 3.11 以上的例外群組 API。[CI 單元測試矩陣](ci/ci_matrix_testing.md) 會安排 Python 3.11 至 3.14 各自執行整個單元 suite。覆蓋範圍見 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)，實際執行紀錄見 [完成條件](definition_of_done/definition_of_done_v1.7.5.md)。

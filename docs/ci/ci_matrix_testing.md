@@ -10,9 +10,10 @@ Current matrix:
 Python 3.11
 Python 3.12
 Python 3.13
+Python 3.14
 ```
 
-The same unit test suite is executed independently for each Python version.
+The workflow runs the same unit suite independently on Ubuntu for each listed version. The package metadata requires Python `>=3.11,<4.0`.
 
 ## Architecture
 
@@ -25,7 +26,10 @@ Unit Test Job
       ├── Python 3.12
       │      └── pytest tests/test_unit
       │
-      └── Python 3.13
+      ├── Python 3.13
+      │      └── pytest tests/test_unit
+      │
+      └── Python 3.14
              └── pytest tests/test_unit
 ```
 
@@ -40,6 +44,7 @@ strategy:
       - "3.11"
       - "3.12"
       - "3.13"
+      - "3.14"
 ```
 
 The selected Python version is passed to `actions/setup-python`:

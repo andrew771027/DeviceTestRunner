@@ -674,7 +674,7 @@ Implemented：命令執行前保存設定快照、canonical JSON SHA-256、平�
 
 #### 狀態
 
-Implemented。剩餘驗證包括 Python 3.10 的例外收尾相容性、其他平台及遠端發佈。見 [v1.7.5 完成條件](definition_of_done/definition_of_done_v1.7.5.md) 與 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)。
+Implemented。套件最低需求為 Python 3.11，CI 單元測試矩陣涵蓋 Python 3.11 至 3.14。尚待確認遠端矩陣、其他平台及發佈。見 [v1.7.5 完成條件](definition_of_done/definition_of_done_v1.7.5.md) 與 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)。
 
 ### v1.7.6 — Semantic Fingerprint
 
@@ -1649,7 +1649,7 @@ Done
 ```text
 1. 程序清理的平台驗證與發佈確認
 2. v1.6.2 CLI timeout exit code、平台驗證與發佈
-3. v1.6.3 cleanup 邊界測試與 Python 3.10 例外收尾相容性
+3. v1.6.3 cleanup 邊界測試與 v1.7.5 的 CI 矩陣驗證
 4. 優先修正 v1.7.x 發佈阻擋缺陷；依序推進 v1.7.6 fingerprint、v1.7.7 provenance、v1.7.8 secret 管理與 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
 5. v1.9 Recorder Lifecycle
 6. v1.10 Hook and Teardown Guarantees

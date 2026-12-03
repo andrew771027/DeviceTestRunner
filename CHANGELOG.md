@@ -8,9 +8,14 @@
 - Attempt eligible cleanup after execution exceptions. Record phase and exception type in a `FAILED` manifest and preserve original and finalization exceptions for the caller.
 - Save `result.json` by atomic replacement before writing `COMPLETED`. Normal cancellations and timeouts still record the actual run status in the completed manifest.
 
+### Changed
+
+- Require Python 3.11 or later within Python 3.x. Package metadata and the lock file reflect the minimum version needed by safe finalization.
+- Run the CI unit suite on Python 3.11, 3.12, 3.13 and 3.14. The expanded matrix feeds the PR Quality Gate.
+
 ### Known limitations
 
-- Dual manifest write failures after preparation can leave `PREPARED` alongside a saved report. Exception propagation uses Python 3.11 APIs while package metadata still allows 3.10. See the [completion record](docs/definition_of_done/definition_of_done_v1.7.5.md).
+- Dual manifest write failures after preparation can leave `PREPARED` alongside a saved report. See the [completion record](docs/definition_of_done/definition_of_done_v1.7.5.md).
 
 ## [1.7.4]
 

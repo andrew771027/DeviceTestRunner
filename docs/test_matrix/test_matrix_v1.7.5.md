@@ -1,6 +1,6 @@
 # Device Test Runner v1.7.5 Test Matrix
 
-Scope: Execution Reliability and Safe Finalization. Source 3370b7f, draft tests 9f023c0, update 1b24d2a and staged corrections. See [pytest techniques](../test_guide.md#v1-7-5) and the [local verification record](../definition_of_done/definition_of_done_v1.7.5.md).
+Scope: Execution Reliability and Safe Finalization. Source 3370b7f, draft tests 9f023c0, update 1b24d2a and test descriptions in 8d04707. See [pytest techniques](../test_guide.md#v1-7-5) and the [local verification record](../definition_of_done/definition_of_done_v1.7.5.md).
 
 ## Requirement coverage
 
@@ -24,4 +24,4 @@ The previous redaction loop returned after one candidate. Searching the original
 
 The failure-injection tests isolate stage and persistence failures with monkeypatches. They do not assert the exact persisted phase/type fields or exercise a completion-write error followed by a successful FAILED write. Watchdog stop and cleanup scope start/stop exceptions, file fsync errors, and interrupted-process recovery have no dedicated cases here. The real watchdog case uses a local Python process. OS signal handling, device hardware, other host platforms and release workflows are outside that case.
 
-This documentation update adds Given/When/Then descriptions to the nine functions. The source and executable test changes were already present in the reviewed commits and staged changes.
+Commit 8d04707 adds Given/When/Then descriptions to the nine functions. The [CI unit matrix](../ci/ci_matrix_testing.md) schedules this module on Python 3.11–3.14. See the completion record for the environments actually verified.

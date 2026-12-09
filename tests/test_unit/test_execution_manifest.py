@@ -142,7 +142,7 @@ def test_manifest_ene_to_end(tmp_path):
     data = json.loads(path.read_text())
 
     assert data["schema_version"] == 1
-    assert data["runner_version"] == "1.7.5"
+    assert data["runner_version"] == "1.7.6"
     assert data["status"] == "COMPLETED"
     assert data["result_status"] == result.summary.status
     assert data["finished_at"] == result.metadata.finished_at
@@ -201,7 +201,7 @@ def test_hash_is_stable_for_same_config(tmp_path):
         resolved_config=config,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.5",
+        runner_version="1.7.6",
     )
 
     second = build_manifest(
@@ -209,7 +209,7 @@ def test_hash_is_stable_for_same_config(tmp_path):
         resolved_config=config,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.5",
+        runner_version="1.7.6",
     )
 
     assert first["source_config_sha256"] == second["source_config_sha256"]
@@ -234,7 +234,7 @@ def test_hash_changes_when_repeat_changes(tmp_path):
         resolved_config=config,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.5",
+        runner_version="1.7.6",
     )
 
     second = build_manifest(
@@ -242,7 +242,7 @@ def test_hash_changes_when_repeat_changes(tmp_path):
         resolved_config=updated,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.5",
+        runner_version="1.7.6",
     )
 
     assert first["source_config_sha256"] != second["source_config_sha256"]
@@ -281,7 +281,7 @@ def test_manifest_fails_on_non_dataclass(tmp_path):
             resolved_config={},
             environment={},
             run_dir=tmp_path,
-            runner_version="1.7.5",
+            runner_version="1.7.6",
         )
 
 

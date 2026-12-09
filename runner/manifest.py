@@ -8,6 +8,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
+from runner.fingerprint import semantic_fingerprint, CONTRACT_VERSION, ALGORITHM
 
 SCHEMA_VERSION = 1
 
@@ -117,6 +118,9 @@ def build_manifest(
         "source_config_sha256": hashlib.sha256(_canonical(safe_original)).hexdigest(),
         "resolved_config_sha256": hashlib.sha256(_canonical(safe_resolved)).hexdigest(),
         "resolved_config": safe_resolved,
+        "semantic_fingerprint": hashlib.sha256(_canonical(safe_resolved)).hexdigest(),
+        "semantic_fingerprint_algorithm": ALGORITHM,
+        "semantic_fingerprint_contract_version": CONTRACT_VERSION,
         "status": "PREPARED",
         "notes": [
             "Hashes cover redacted canonical config, not raw YAML bytes.",

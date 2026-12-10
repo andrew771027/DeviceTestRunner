@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from runner.fingerprint import ALGORITHM, CONTRACT_VERSION, semantic_fingerprint
+from runner.models import RunnerConfig
+
 SCHEMA_VERSION = 1
 
 
@@ -76,8 +79,9 @@ def build_manifest(
     """Build the PREPARED execution manifest from two dataclass configs.
 
     The original config identifies environment references. Both configs are
-    masked before fingerprinting, and the manifest includes the masked resolved
-    snapshot. Raise TypeError if either config is not a dataclass.
+    masked for the snapshot hashes, and the manifest includes the masked resolved
+    snapshot. RunnerConfig semantic fingerprints use the effective inputs.
+    Raise TypeError if either config is not a dataclass.
     """
     if not is_dataclass(original_config) or not is_dataclass(resolved_config):
         raise TypeError("manifest requires dataclass configs")
@@ -104,6 +108,11 @@ def build_manifest(
 
     safe_resolved = _redact(resolved, referenced_env)
 
+    resolved_hash = hashlib.sha256(_canonical(safe_resolved)).hexdigest()
+    fingerprint = resolved_hash
+    if isinstance(original_config, RunnerConfig) and isinstance(resolved_config, RunnerConfig):
+        fingerprint = semantic_fingerprint(original_config, resolved_config, environment)
+
     return {
         "schema_version": SCHEMA_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -115,8 +124,11 @@ def build_manifest(
         },
         "run_dir": str(run_dir.resolve()),
         "source_config_sha256": hashlib.sha256(_canonical(safe_original)).hexdigest(),
-        "resolved_config_sha256": hashlib.sha256(_canonical(safe_resolved)).hexdigest(),
+        "resolved_config_sha256": resolved_hash,
         "resolved_config": safe_resolved,
+        "semantic_fingerprint": fingerprint,
+        "semantic_fingerprint_algorithm": ALGORITHM,
+        "semantic_fingerprint_contract_version": CONTRACT_VERSION,
         "status": "PREPARED",
         "notes": [
             "Hashes cover redacted canonical config, not raw YAML bytes.",

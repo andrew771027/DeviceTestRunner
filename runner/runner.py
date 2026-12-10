@@ -34,7 +34,7 @@ from runner.variables import StaticVariableResolver
 
 
 class DeviceTestRunner:
-    VERSION = "1.7.5"
+    VERSION = "1.7.6"
 
     def __init__(
         self,
@@ -88,7 +88,7 @@ class DeviceTestRunner:
             test_case_id=config.test_case.id,
         )
 
-        # Keep the same environment snapshot; only run.dir bevomes available now.
+        # Keep the same environment snapshot; only run.dir becomes available now.
         resolver.run_dir = str(Path(run_dir).resolve())
 
         config = replace(

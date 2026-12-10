@@ -8,7 +8,8 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
-from runner.fingerprint import semantic_fingerprint, CONTRACT_VERSION, ALGORITHM
+
+from runner.fingerprint import ALGORITHM, CONTRACT_VERSION
 
 SCHEMA_VERSION = 1
 

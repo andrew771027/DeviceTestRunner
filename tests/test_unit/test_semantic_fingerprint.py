@@ -1,26 +1,25 @@
 import json
-import yaml
 import shlex
 import sys
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 
-from runner.config import ConfigLoader
-from runner.fingerprint import semantic_fingerprint
-from runner.variables import StaticVariableResolver
 from runner.artifact import ArtifactManager
 from runner.artifact_validator import ArtifactValidator
 from runner.config import ConfigLoader
 from runner.executor import SubprocessExecutor
 from runner.failure import FailureClassifier
-from runner.manifest import _redact
+from runner.fingerprint import semantic_fingerprint
 from runner.process import ProcessTerminator
 from runner.reporter import JsonReporter
 from runner.runner import DeviceTestRunner
+from runner.variables import StaticVariableResolver
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+
 
 def write_yaml(
     tmp_path,
@@ -114,30 +113,37 @@ def write_yaml(
 
     return file
 
+
 def fingerprint(config, directory, environment=None):
     env = environment or {}
     resolver = StaticVariableResolver(config.variables, directory, environ=env)
     device = resolver.resolve_dataclass(config.device)
     resolver.bind_device(device)
-    resolved = replace(config, device=device,
-                       lifecycle=resolver.resolve_dataclass(config.lifecycle),
-                       artifact=replace(config.artifact, validation=resolver.resolve_dataclass(config.artifact.validation)))
+    resolved = replace(
+        config,
+        device=device,
+        lifecycle=resolver.resolve_dataclass(config.lifecycle),
+        artifact=replace(
+            config.artifact, validation=resolver.resolve_dataclass(config.artifact.validation)
+        ),
+    )
     return semantic_fingerprint(config, resolved, env)
+
 
 def test_two_real_runs(tmp_path):
     config = ConfigLoader().load(str(write_yaml(tmp_path)))
 
     runner = DeviceTestRunner(
-            executor=SubprocessExecutor(
-                project_directory=PROJECT_ROOT,
-                failure_classifier=FailureClassifier(),
-                process_terminator=ProcessTerminator(),
-            ),
-            artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
-            artifact_validator=ArtifactValidator(),
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
             failure_classifier=FailureClassifier(),
-            reporter=JsonReporter(),
-        )
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
 
     def run():
         result = runner.run(config)
@@ -145,48 +151,61 @@ def test_two_real_runs(tmp_path):
 
     a, b = run(), run()
 
-    assert a['run_dir'] != b['run_dir']
-    assert a['resolved_config_sha256'] != b['resolved_config_sha256']
-    assert a['source_config_sha256'] == b['source_config_sha256']
-    assert a['semantic_fingerprint'] == b['semantic_fingerprint']
-    assert a['semantic_fingerprint_algoritm'] == 'sha256'
-    assert a['semantic_fingerprint_contract_version'] == 1
-    assert a['status'] == b['status'] == 'COMPLETED'
+    assert a["run_dir"] != b["run_dir"]
+    assert a["resolved_config_sha256"] != b["resolved_config_sha256"]
+    assert a["source_config_sha256"] == b["source_config_sha256"]
+    assert a["semantic_fingerprint"] == b["semantic_fingerprint"]
+    assert a["semantic_fingerprint_algoritm"] == "sha256"
+    assert a["semantic_fingerprint_contract_version"] == 1
+    assert a["status"] == b["status"] == "COMPLETED"
 
 
 @pytest.mark.parametrize(
-    'field, value',
+    "field, value",
     [
-        ('command', 'echo/ inputs/other.apk'),
-        ('timeout', 9),
-        ('path', '${{ run.dir }}/other.csv'),
-        ('path', '/external/result.csv')
+        ("command", "echo/ inputs/other.apk"),
+        ("timeout", 9),
+        ("path", "${{ run.dir }}/other.csv"),
+        ("path", "/external/result.csv"),
     ],
 )
 def test_effective_inputs_change(tmp_path, field, value):
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
-    b = ConfigLoader().load(str(write_yaml(tmp_path, **{field:value})))
-    assert fingerprint(a, tmp_path/'a') != fingerprint(b, tmp_path/'b')
+    b = ConfigLoader().load(str(write_yaml(tmp_path, **{field: value})))
+    assert fingerprint(a, tmp_path / "a") != fingerprint(b, tmp_path / "b")
+
 
 def test_command_runtime_path_and_literial_path(tmp_path):
-    a = ConfigLoader().load(str(write_yaml(tmp_path, command='echo ${{ run.dir }}/out.csv /inputs/a.apk')))
-    b = ConfigLoader().load(str(write_yaml(tmp_path, command='echo ${{ run.dir }}/out.csv /inputs/b.apk')))
+    a = ConfigLoader().load(
+        str(write_yaml(tmp_path, command="echo ${{ run.dir }}/out.csv /inputs/a.apk"))
+    )
+    b = ConfigLoader().load(
+        str(write_yaml(tmp_path, command="echo ${{ run.dir }}/out.csv /inputs/b.apk"))
+    )
 
-    assert fingerprint(a, tmp_path/'a') == fingerprint(a, tmp_path/'b')
-    assert fingerprint(a, tmp_path/'a') != fingerprint(b, tmp_path/'a')
+    assert fingerprint(a, tmp_path / "a") == fingerprint(a, tmp_path / "b")
+    assert fingerprint(a, tmp_path / "a") != fingerprint(b, tmp_path / "a")
+
 
 def test_env_device_changes(tmp_path):
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
-    a = replace(a, device=replace(a.device, serial='${{ env.DEVICE_SERIAL }}'))
-    assert fingerprint(a, tmp_path/'a', {'DEVICE_SERIAL': 'one'}) != fingerprint(a, tmp_path/'b', {'DEVICE_SERIAL': 'two'})
+    a = replace(a, device=replace(a.device, serial="${{ env.DEVICE_SERIAL }}"))
+    assert fingerprint(a, tmp_path / "a", {"DEVICE_SERIAL": "one"}) != fingerprint(
+        a, tmp_path / "b", {"DEVICE_SERIAL": "two"}
+    )
+
 
 def test_mapping_order(tmp_path):
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
     b = replace(a, variables=dict(reversed(list(a.variables.items()))))
-    assert fingerprint(a, tmp_path/'a') == fingerprint(b, tmp_path/'b')
+    assert fingerprint(a, tmp_path / "a") == fingerprint(b, tmp_path / "b")
+
 
 def test_retry_and_output_root(tmp_path):
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
 
-    for b in (replace(a, retry=replace(a.retry, max_attempts=2)), replace(a, artifact=replace(a.artifact, output_dir="/other/root"))):
-        assert fingerprint(a, tmp_path/'a') != fingerprint(b, tmp_path/'a')
+    for b in (
+        replace(a, retry=replace(a.retry, max_attempts=2)),
+        replace(a, artifact=replace(a.artifact, output_dir="/other/root")),
+    ):
+        assert fingerprint(a, tmp_path / "a") != fingerprint(b, tmp_path / "a")

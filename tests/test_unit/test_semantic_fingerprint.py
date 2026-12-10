@@ -155,7 +155,7 @@ def test_two_real_runs(tmp_path):
     assert a["resolved_config_sha256"] != b["resolved_config_sha256"]
     assert a["source_config_sha256"] == b["source_config_sha256"]
     assert a["semantic_fingerprint"] == b["semantic_fingerprint"]
-    assert a["semantic_fingerprint_algoritm"] == "sha256"
+    assert a["semantic_fingerprint_algorithm"] == "sha256"
     assert a["semantic_fingerprint_contract_version"] == 1
     assert a["status"] == b["status"] == "COMPLETED"
 

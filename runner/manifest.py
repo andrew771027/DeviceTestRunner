@@ -90,6 +90,10 @@ def build_manifest(
 
     resolved = asdict(resolved_config)
 
+    original.pop("provenance", None)
+
+    resolved.pop("provenance", None)
+
     # Never persist the environment itself; only scrub known values.
     # Only values of referenced env variables are candidates for masking.
 

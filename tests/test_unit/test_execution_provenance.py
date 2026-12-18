@@ -1,8 +1,8 @@
 import hashlib
 import json
 import os
-import shutil
 import shlex
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -11,20 +11,18 @@ from pathlib import Path
 import pytest
 import yaml
 
-from runner.config import ConfigLoader
-from runner.config_validation import ConfigurationValidationError
-from runner.manifest import build_manifest
-from runner.provenance import collect_provenance
-from runner.runner import DeviceTestRunner
-
 from runner.artifact import ArtifactManager
 from runner.artifact_validator import ArtifactValidator
 from runner.config import ConfigLoader
+from runner.config_validation import ConfigurationValidationError
 from runner.executor import SubprocessExecutor
 from runner.failure import FailureClassifier
-
+from runner.manifest import build_manifest
 from runner.process import ProcessTerminator
+from runner.provenance import collect_provenance
 from runner.reporter import JsonReporter
+from runner.runner import DeviceTestRunner
+
 
 def write_yaml(
     tmp_path,
@@ -153,10 +151,10 @@ def create_git_repo(root):
 
     subprocess.run(
         [
-            "git", 
-            "-C", 
-            str(root), 
-            "add", 
+            "git",
+            "-C",
+            str(root),
+            "add",
             "tracked.txt",
         ],
         check=True,
@@ -183,10 +181,11 @@ def add_yaml_provenance(path, declaration):
     doc = yaml.safe_load(path.read_text(encoding="utf-8"))
 
     doc["provenance"] = declaration
-    
+
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    
+
     return ConfigLoader().load(str(path))
+
 
 def test_not_provided_is_explicit(tmp_path):
     p = collected(None, tmp_path)
@@ -196,6 +195,7 @@ def test_not_provided_is_explicit(tmp_path):
     assert p["inputs"]["status"] == "NOT_PROVIDED"
     assert p["tools"]["status"] == "NOT_PROVIDED"
     assert p["dependency_fingerprint"] is None
+
 
 def test_script_and_apk_content_changes_but_semantic_fingerprint_stays(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -208,25 +208,27 @@ def test_script_and_apk_content_changes_but_semantic_fingerprint_stays(tmp_path,
 
     apk.write_bytes(b"apk_A")
 
-    declaration = spec(inputs=[
-        {"id": "scenario_script", "kind": "script", "path": "test.sh"},
-        {"id": "test_apk", "kind": "apk", "path": "app.apk"},
-    ])
+    declaration = spec(
+        inputs=[
+            {"id": "scenario_script", "kind": "script", "path": "test.sh"},
+            {"id": "test_apk", "kind": "apk", "path": "app.apk"},
+        ]
+    )
 
     config = add_yaml_provenance(write_yaml(tmp_path), declaration=declaration)
 
     runner = DeviceTestRunner(
-            executor=SubprocessExecutor(
-                project_directory=tmp_path,
-                failure_classifier=FailureClassifier(),
-                process_terminator=ProcessTerminator(grace_period_seconds=2.0),
-            ),
-            artifact_manager=ArtifactManager(tmp_path / "runs"),
-            artifact_validator=ArtifactValidator(),
+        executor=SubprocessExecutor(
+            project_directory=tmp_path,
             failure_classifier=FailureClassifier(),
-            reporter=JsonReporter(),
-            show_console_output=False,
-        )
+            process_terminator=ProcessTerminator(grace_period_seconds=2.0),
+        ),
+        artifact_manager=ArtifactManager(tmp_path / "runs"),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+        show_console_output=False,
+    )
 
     def run():
         r = runner.run(config)
@@ -245,10 +247,14 @@ def test_script_and_apk_content_changes_but_semantic_fingerprint_stays(tmp_path,
     assert a["status"] == b["status"] == c["status"] == "COMPLETED"
     assert a["semantic_fingerprint"] == b["semantic_fingerprint"] == c["semantic_fingerprint"]
     assert len({x["provenance"]["dependency_fingerprint"]["value"] for x in (a, b, c)}) == 3
-    assert get_item(a["provenance"], "inputs", "secnario_script")["sha256"] == hashlib.sha256(b"#!/bin/sh\necho version_a\n").hexdigest()
+    assert (
+        get_item(a["provenance"], "inputs", "secnario_script")["sha256"]
+        == hashlib.sha256(b"#!/bin/sh\necho version_a\n").hexdigest()
+    )
     assert a["provenance"]["complete"] is True
     assert a["provenance"]["contract_version"] == 1
     assert a["provenance"]["dependency_fingerprint"]["algorithm"] == "sha256"
+
 
 def test_git_commit_and_dirty_are_recorded(tmp_path):
     repo = create_git_repo(tmp_path / "repo")
@@ -283,13 +289,7 @@ def test_git_commit_and_dirty_are_recorded(tmp_path):
     )
 
     subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo),
-            "add",
-            "tracked.txt"
-        ],
+        ["git", "-C", str(repo), "add", "tracked.txt"],
         check=True,
     )
 
@@ -298,6 +298,7 @@ def test_git_commit_and_dirty_are_recorded(tmp_path):
     z = get_item(newer, "repositories", "runner_git")
 
     assert z["commit"] != x["commit"] and z["dirty"] is False
+
 
 def test_non_git_directory_is_not_applicable(tmp_path):
     folder = tmp_path / "plain"
@@ -308,6 +309,7 @@ def test_non_git_directory_is_not_applicable(tmp_path):
 
     assert get_item(p, "repositories", "plain")["status"] == "NOT_APPLICABLE"
     assert p["dependency_fingerprint"] is None
+
 
 def test_tool_version_changes_and_stdout_is_sanitized(tmp_path, monkeypatch):
     tool = tmp_path / "mocktool"
@@ -328,10 +330,16 @@ def test_file_limit_and_non_file(tmp_path):
 
     (tmp_path / "directory.sh").mkdir()
 
-    p = collected(spec(max_file_bytes=8, inputs=[
-        {"id": "big", "kind": "apk", "path": "big.apk"},
-        {"id": "folder", "kind": "script", "path": "directory.sh"},
-    ]), tmp_path)
+    p = collected(
+        spec(
+            max_file_bytes=8,
+            inputs=[
+                {"id": "big", "kind": "apk", "path": "big.apk"},
+                {"id": "folder", "kind": "script", "path": "directory.sh"},
+            ],
+        ),
+        tmp_path,
+    )
 
     assert get_item(p, "inputs", "big")["reason"] == "FILE_TOO_LARGE"
     assert get_item(p, "inputs", "folder")["status"] == "NOT_APPLICABLE"
@@ -344,9 +352,11 @@ def test_file_limit_and_non_file(tmp_path):
         {"repositories": [{"id": "no", "path": "${{ env.HOME }}"}]},
         {"inputs": [{"id": "bad", "kind": "password", "path": "file"}]},
         {"timeout_seconds": 45},
-        {"repositories": [{"id": "dup", "path": "."}],
-         "inputs": [{"id": "dup", "kind": "script", "path": "test.sh"}]},
-    ]
+        {
+            "repositories": [{"id": "dup", "path": "."}],
+            "inputs": [{"id": "dup", "kind": "script", "path": "test.sh"}],
+        },
+    ],
 )
 def test_schema_rejects_unsafe_declarations(tmp_path, change):
     path = write_yaml(tmp_path)
@@ -362,21 +372,33 @@ def test_schema_rejects_unsafe_declarations(tmp_path, change):
     with pytest.raises(ConfigurationValidationError):
         ConfigLoader().load(str(path))
 
+
 def test_fingerprint_and_snapshot_hash_unchanged_when_provenance_declared(tmp_path):
     legacy = ConfigLoader().load(str(write_yaml(tmp_path)))
 
-    with_spec = replace(legacy, provenance=spec(inputs=[
-        {"id": "script", "kind": "script", "path": "test.sh"}
-        ]))
+    with_spec = replace(
+        legacy, provenance=spec(inputs=[{"id": "script", "kind": "script", "path": "test.sh"}])
+    )
 
-    m1 = build_manifest(original_config=legacy, resolved_config=legacy,
-                        environment={}, run_dir=tmp_path, runner_version="1.7.6")
+    m1 = build_manifest(
+        original_config=legacy,
+        resolved_config=legacy,
+        environment={},
+        run_dir=tmp_path,
+        runner_version="1.7.6",
+    )
 
-    m2 = build_manifest(original_config=with_spec, resolved_config=with_spec,
-                        environment={}, run_dir=tmp_path, runner_version="1.7.7")
+    m2 = build_manifest(
+        original_config=with_spec,
+        resolved_config=with_spec,
+        environment={},
+        run_dir=tmp_path,
+        runner_version="1.7.7",
+    )
 
     for key in ("source_config_sha256", "resolved_config_sha256", "semantic_fingerprint"):
         assert m1[key] == m2[key]
+
 
 def test_prepared_is_saved_after_provenance_and_before_scenario(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -385,22 +407,22 @@ def test_prepared_is_saved_after_provenance_and_before_scenario(tmp_path, monkey
 
     apk.write_bytes(b"apk v3")
 
-    config = add_yaml_provenance(write_yaml(tmp_path), spec(inputs=[
-        {"id": "apk", "kind": "apk", "path": "app.apk"}
-    ]))
+    config = add_yaml_provenance(
+        write_yaml(tmp_path), spec(inputs=[{"id": "apk", "kind": "apk", "path": "app.apk"}])
+    )
 
     runner = DeviceTestRunner(
-                executor=SubprocessExecutor(
-                    project_directory=tmp_path,
-                    failure_classifier=FailureClassifier(),
-                    process_terminator=ProcessTerminator(grace_period_seconds=2.0),
-                ),
-                artifact_manager=ArtifactManager(tmp_path / "runs"),
-                artifact_validator=ArtifactValidator(),
-                failure_classifier=FailureClassifier(),
-                reporter=JsonReporter(),
-                show_console_output=False,
-            )
+        executor=SubprocessExecutor(
+            project_directory=tmp_path,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(grace_period_seconds=2.0),
+        ),
+        artifact_manager=ArtifactManager(tmp_path / "runs"),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+        show_console_output=False,
+    )
 
     original_stage = runner._run_stage
 
@@ -409,7 +431,10 @@ def test_prepared_is_saved_after_provenance_and_before_scenario(tmp_path, monkey
         manifest = json.loads(manifest_file.read_text())
 
         assert manifest["status"] == "PREPARED"
-        assert get_item(manifest["provenance"], "inputs", "apk")["sha256"] == hashlib.sha256(b"apk v3").hexdigest()
+        assert (
+            get_item(manifest["provenance"], "inputs", "apk")["sha256"]
+            == hashlib.sha256(b"apk v3").hexdigest()
+        )
         return original_stage(**kwargs)
 
     monkeypatch.setattr(runner, "_run_stage", checking_stage)

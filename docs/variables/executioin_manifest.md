@@ -1,16 +1,16 @@
-# Device Test Runner v1.7.5 — Execution Manifest
+# Device Test Runner v1.7.7 — Execution Manifest
 
 ## Objective
 
-Persist a versioned, inspectable **resolved configuration snapshot** before subprocess execution, and link it to the execution result. This builds on v1.7.3's schema and cross-field validation and v1.7.0–v1.7.2's variable resolution.
+Persist a versioned, inspectable **resolved configuration snapshot** before lifecycle command execution, and link it to the execution result. This builds on v1.7.3's schema and cross-field validation and v1.7.0–v1.7.2's variable resolution.
 
 ## Execution sequence
 
 1. `ConfigLoader.load()` parses YAML and validates schema and cross-field references.
 2. `DeviceTestRunner.run()` keeps `original_config` and snapshots environment via `StaticVariableResolver`.
-3. Resolve `DeviceInfo`, bind device context, allocate `run.dir`, resolve lifecycle and artifact rules.
-4. `build_manifest()` serializes the original and resolved `RunnerConfig` dataclasses, masks referenced environment values, and computes canonical JSON SHA-256 fingerprints.
-5. `save_manifest()` writes `execution_manifest.json` atomically with status `PREPARED` **before** the first subprocess.
+3. Resolve `DeviceInfo`, bind device context, collect [declared dependencies](execution_provenance.md), allocate `run.dir`, resolve lifecycle and artifact rules.
+4. `build_manifest()` serializes the original and resolved `RunnerConfig` dataclasses excluding `provenance`, masks referenced environment values, and computes canonical JSON SHA-256 fingerprints.
+5. The runner attaches the dependency snapshot. `save_manifest()` writes `execution_manifest.json` atomically with status `PREPARED` **before** the first lifecycle command.
 6. Run the lifecycle, stop the run watchdog and attempt cleanup.
 7. If these phases return without raising, validate artifacts and save `result.json` atomically. Then save `COMPLETED` with the report status and timestamp.
 8. If execution or finalization raises after preparation, attempt to save `FAILED` with `finished_at` and an `errors` array of phase and exception type pairs. Re-raise the error or raise an exception group.
@@ -95,7 +95,7 @@ artifact:
 ```json
 {
   "schema_version": 1,
-  "runner_version": "1.7.5",
+  "runner_version": "1.7.7",
   "status": "COMPLETED",
   "source_config_sha256": "<64 hexadecimal characters>",
   "resolved_config_sha256": "<64 hexadecimal characters>",
@@ -113,7 +113,7 @@ Only device, lifecycle and artifact.validation are resolved by the runner; other
 - The original config hash is **not a raw YAML file hash**. Formatting and comments are not captured.
 - Resolved config hash includes `run.dir` in resolved artifact paths; identical scenarios in different run directories can have different resolved hashes.
 - A matching hash does not establish full experiment reproducibility: device firmware, APK/script revision, SDK version, toolchain, environment, and hardware state also matter.
-- To compare semantic configuration across runs, use the original normalized config hash and inspect the resolved config; a future release can add a run-dir-independent semantic fingerprint.
+- Compare `semantic_fingerprint` under the same algorithm and contract version. The [semantic contract](semantic_fingerprint.md) uses unredacted effective inputs with symbolic run directory references.
 
 ## Secret handling
 
@@ -127,11 +127,11 @@ Only device, lifecycle and artifact.validation are resolved by the runner; other
 - Variable resolution errors before manifest creation prevent manifest creation.
 - If the process crashes after writing the `PREPARED` manifest, it can remain `PREPARED` (rather than `FAILED`).
 - A normal cancellation or timeout that returns a `RunResult` produces `COMPLETED` with its actual result status.
-- Failure to save the initial `PREPARED` manifest aborts before any command. A failed report save leads to a `FAILED` write attempt.
+- Failure to save the initial `PREPARED` manifest aborts before any lifecycle command. A failed report save leads to a `FAILED` write attempt.
 - If completion writing fails after saving the report, the attempted `FAILED` manifest retains `result_status`. If the failure write also raises, the last saved manifest can remain `PREPARED` even with a readable report.
 - Both JSON files use a temporary file in the destination directory, file flush and fsync, then replacement. Each file is replaced independently.
 - `os.replace()` provides atomic file replacement on the same filesystem, not an absolute guarantee against power-loss data loss; directory fsync is not implemented.
-- This version does not record Git commit, source script hashes, APK hashes, Android build fingerprint, or package-lock information.
+- Git state and file hashes require explicit declarations. Android firmware is not automatically observed.
 
 ## Tests
 
@@ -145,9 +145,7 @@ The new tests verify end-to-end manifest creation, redaction, stable hashes, has
 ## Future directions
 
 - Explicit experiment ID and schema migration
-- Git SHA, script/APK checksums and toolchain versions
-- A stable semantic fingerprint independent of run directory
 - Full secret redaction across reporter/logging/arguments
 - Re-run command generation after artifact and dependency verification
 
-See the [field reference](../user_manual.md#檢查-execution-manifest), [test matrix](../test_matrix/test_matrix_v1.7.5.md) and [local verification](../definition_of_done/definition_of_done_v1.7.5.md).
+See the [field reference](../user_manual.md#檢查-execution-manifest), [test matrix](../test_matrix/test_matrix_v1.7.7.md) and [local verification](../definition_of_done/definition_of_done_v1.7.7.md).

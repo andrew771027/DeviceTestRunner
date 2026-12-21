@@ -48,7 +48,9 @@ def canonical_config(
         ),
     )
 
-    return asdict(normalized)
+    payload = asdict(normalized)
+    payload.pop("provenance", None)
+    return payload
 
 
 def semantic_fingerprint(

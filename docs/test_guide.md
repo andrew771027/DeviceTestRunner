@@ -19,6 +19,8 @@ v1.7.2 的一次綁定、負向例外與真實 subprocess 案例見 [對應案�
 
 v1.7.4 的雜湊與落盤快照見 [Execution Manifest](#v1-7-4)。v1.7.5 的寫入失敗注入、例外群組與實際 watchdog 見 [Safe Finalization](#v1-7-5)。
 
+跨目錄比較見[語意指紋](#v1-7-6)，暫存 Git 工作樹、PATH 與寫入順序見[執行依賴](#v1-7-7)。
+
 ## 工具與用法
 
 下表提供閱讀入口，不表示每一版都使用全部工具。版本細節見後面的案例；教學範例不算新增測試。
@@ -36,6 +38,7 @@ v1.7.4 的雜湊與落盤快照見 [Execution Manifest](#v1-7-4)。v1.7.5 的寫
 | `shlex.quote()`、`repr()` | 標準函式庫／內建函式 | 分別處理 shell 參數與 Python 字串常值 | [v1.6.2 命令引用](#v1-6-2-command-quoting) |
 | `hashlib.sha256()`、明確 JSON bytes | 標準函式庫與測試 oracle | 獨立計算預期 canonical digest | [v1.7.4](#v1-7-4) |
 | `pytest.raises(ExceptionGroup)`、`dataclasses.replace()` | pytest 與標準函式庫 | 檢查多個原始例外，為 watchdog 測試替換巢狀設定 | [v1.7.5](#v1-7-5) |
+| `monkeypatch.chdir`、`setenv`、`subprocess.run` | pytest 與標準函式庫 | 隔離相對路徑、替換 PATH 與建立 Git 提交 | [v1.7.7](#v1-7-7) |
 | 模擬時鐘 | 測試技巧 | 由測試推進時間，不必真的等待 | [v1.6.0](#v1-6-0) |
 | `pytest.approx()` | 比較工具 | 容許浮點數計算的小誤差 | [v1.6.0](#v1-6-0) |
 | `@pytest.mark.retry` 等 | 自訂 marker | 將測試分類，方便選擇執行 | [v1.5.0](#v1-5-0) |
@@ -132,9 +135,11 @@ python -m pytest -k timeout -v
 
 | 版本 | 閱讀重點 | 測試覆蓋與證據 |
 | --- | --- | --- |
-| [v1.7.3](#v1-7-3) | Schema mutations, Cartesian parameterization, error aggregation and loader integration | [Test matrix](test_matrix/test_matrix_v1.7.3.md) |
-| [v1.7.4](#v1-7-4) | Canonical digest oracle, real subprocess snapshot checks and atomic overwrite | [Test matrix](test_matrix/test_matrix_v1.7.4.md) |
+| [v1.7.7](#v1-7-7) | Execution Provenance | [Test matrix](test_matrix/test_matrix_v1.7.7.md) |
+| [v1.7.6](#v1-7-6) | Semantic Fingerprint | [Contract](variables/semantic_fingerprint.md) |
 | [v1.7.5](#v1-7-5) | Failure injection, exception groups and local watchdog cleanup | [Test matrix](test_matrix/test_matrix_v1.7.5.md) |
+| [v1.7.4](#v1-7-4) | Canonical digest oracle, real subprocess snapshot checks and atomic overwrite | [Test matrix](test_matrix/test_matrix_v1.7.4.md) |
+| [v1.7.3](#v1-7-3) | Schema mutations, Cartesian parameterization, error aggregation and loader integration | [Test matrix](test_matrix/test_matrix_v1.7.3.md) |
 | [v1.7.2](#v1-7-2) | 一次綁定、parametrize 無效 serial、monkeypatch 快照與 subprocess context | [Test matrix](test_matrix/test_matrix_v1.7.2.md) |
 | [v1.7.1](#v1-7-1) | monkeypatch host 隔離、明確 environ mapping、快照斷言、執行前失敗與 JSON metadata | [Test matrix](test_matrix/test_matrix_v1.7.1.md) |
 | [v1.7.0](#v1-7-0) | Scalar 型別斷言、參數化、真實 YAML／subprocess／CSV／JSON、不可變 config | [Test matrix](test_matrix/test_matrix_v1.7.0.md) |
@@ -671,3 +676,33 @@ poetry run pytest -q tests/test_unit/test_safe_finalization.py tests/test_unit/t
 ```
 
 這些案例需要 Python 3.11 以上的例外群組 API。[CI 單元測試矩陣](ci/ci_matrix_testing.md) 會安排 Python 3.11 至 3.14 各自執行整個單元 suite。覆蓋範圍見 [測試矩陣](test_matrix/test_matrix_v1.7.5.md)，實際執行紀錄見 [完成條件](definition_of_done/definition_of_done_v1.7.5.md)。
+
+<a id="v1-7-6"></a>
+
+## v1.7.6 — Semantic Fingerprint
+
+在 v1.7.6 tag 的 `test_semantic_fingerprint.py` 中，`test_two_real_runs` 從兩次執行讀回 manifest，確認 run directory 與解析快照雜湊不同、語意指紋相同。`test_effective_inputs_change` 用 `pytest.mark.parametrize` 分別變更命令、逾時與路徑。模組的 `fingerprint` helper 使用 resolver 比較設定，不啟動命令。
+
+<a id="v1-7-7"></a>
+
+## v1.7.7 — Execution Provenance
+
+- `test_basic_sample_loads_with_provenance_tools` 用 `Path(__file__).resolve().parents[2]` 找到專案根目錄，直接載入範例，確認合法工具宣告可通過驗證。此測試不執行命令。
+- `test_schema_rejects_unsafe_declarations` 用 `pytest.mark.parametrize` 分開測試絕對路徑與合法名稱搭配非法參數，避免名稱錯誤掩蓋參數驗證缺陷。
+- `test_script_and_apk_content_changes_but_semantic_fingerprint_stays` 用 `monkeypatch.chdir(tmp_path)` 固定相對路徑，依序改寫腳本和 APK 位元組，比較三份 manifest。
+- `create_git_repo` 在暫存目錄執行真實 Git，找不到 Git 時用 `pytest.skip`。`test_tool_version_changes_and_stdout_is_sanitized` 用 `monkeypatch.setenv` 把假工具目錄放到 PATH 最前面，直接測蒐集器，未經 YAML 驗證。
+- `test_prepared_is_saved_after_provenance_and_before_scenario` 用 `monkeypatch.setattr` 包裝 `_run_stage`。先讀磁碟確認 PREPARED 和 APK 雜湊，再呼叫原方法，避免只檢查最終狀態。
+
+```bash
+poetry run pytest -q tests/test_unit/test_semantic_fingerprint.py tests/test_unit/test_execution_provenance.py
+```
+
+`test_worker_failure_preserves_run` 用 `pytest.param(..., id=...)` 區分逾時、非零退出與無效 JSON。測試用 `monkeypatch.chdir(tmp_path)` 讓子程序執行暫存的 `runner.provenance_worker`。父程序仍使用正式的逾時與錯誤處理邏輯。案例讀回 manifest 和 result，分別確認蒐集失敗與 CSV 測試成功。
+
+`test_missing_tool_is_partial` 用 `monkeypatch.setenv` 將 PATH 限定在暫存目錄，確認找不到工具時仍保留成功的檔案觀測。單獨執行這四個案例可用以下命令。
+
+```bash
+poetry run pytest -q tests/test_unit/test_execution_provenance.py -k 'worker_failure or missing_tool'
+```
+
+詳見[測試矩陣](test_matrix/test_matrix_v1.7.7.md)與[驗證紀錄](definition_of_done/definition_of_done_v1.7.7.md)。

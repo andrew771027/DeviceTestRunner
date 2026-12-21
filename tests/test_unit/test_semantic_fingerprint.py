@@ -131,6 +131,11 @@ def fingerprint(config, directory, environment=None):
 
 
 def test_two_real_runs(tmp_path):
+    """
+    Given a configuration referencing the run directory.
+    When the runner executes it twice.
+    Then resolved hashes differ while source and semantic hashes match.
+    """
     config = ConfigLoader().load(str(write_yaml(tmp_path)))
 
     runner = DeviceTestRunner(
@@ -170,12 +175,22 @@ def test_two_real_runs(tmp_path):
     ],
 )
 def test_effective_inputs_change(tmp_path, field, value):
+    """
+    Given a baseline configuration.
+    When a command, timeout or validation path changes.
+    Then the semantic fingerprint changes.
+    """
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
     b = ConfigLoader().load(str(write_yaml(tmp_path, **{field: value})))
     assert fingerprint(a, tmp_path / "a") != fingerprint(b, tmp_path / "b")
 
 
 def test_command_runtime_path_and_literial_path(tmp_path):
+    """
+    Given a command containing run.dir and a literal APK path.
+    When the run directory or APK path changes.
+    Then only the APK change affects the fingerprint.
+    """
     a = ConfigLoader().load(
         str(write_yaml(tmp_path, command="echo ${{ run.dir }}/out.csv /inputs/a.apk"))
     )
@@ -188,6 +203,11 @@ def test_command_runtime_path_and_literial_path(tmp_path):
 
 
 def test_env_device_changes(tmp_path):
+    """
+    Given a device serial from the environment.
+    When two different serials are resolved.
+    Then their semantic fingerprints differ.
+    """
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
     a = replace(a, device=replace(a.device, serial="${{ env.DEVICE_SERIAL }}"))
     assert fingerprint(a, tmp_path / "a", {"DEVICE_SERIAL": "one"}) != fingerprint(
@@ -196,12 +216,22 @@ def test_env_device_changes(tmp_path):
 
 
 def test_mapping_order(tmp_path):
+    """
+    Given a variables mapping.
+    When its insertion order is reversed.
+    Then the fingerprint stays stable.
+    """
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
     b = replace(a, variables=dict(reversed(list(a.variables.items()))))
     assert fingerprint(a, tmp_path / "a") == fingerprint(b, tmp_path / "b")
 
 
 def test_retry_and_output_root(tmp_path):
+    """
+    Given a baseline retry policy and output root.
+    When either setting changes independently.
+    Then each change produces a different fingerprint.
+    """
     a = ConfigLoader().load(str(write_yaml(tmp_path)))
 
     for b in (

@@ -114,6 +114,7 @@ def validate_schema(raw: dict) -> None:
             "retry",
             "run_timeout_seconds",
             "cleanup_timeout_seconds",
+            "provenance",
         },
         required={
             "test_case",
@@ -424,6 +425,121 @@ def validate_schema(raw: dict) -> None:
                 errors=errors,
                 minimum=0.00000001,
             )
+
+    if "provenance" in raw:
+        p = _mapping(
+            raw["provenance"],
+            "provenance",
+            errors,
+        )
+        _keys(
+            p,
+            {"repositories", "inputs", "tools", "timeout_seconds", "max_file_bytes"},
+            set(),
+            "provenance",
+            errors,
+        )
+
+        if "timeout_seconds" in p:
+            _number(
+                p["timeout_seconds"],
+                "provenance.timeout_seconds",
+                errors,
+                minimum=0.01,
+            )
+
+        if "max_file_bytes" in p:
+            _number(
+                p["max_file_bytes"],
+                "provenance.max_file_bytes",
+                errors,
+                minimum=1,
+                integer=True,
+            )
+
+        if isinstance(p.get("timeout_seconds"), (int, float)) and p["timeout_seconds"] > 30:
+            errors.append("provenance.timeout_seconds: max 30")
+
+        if type(p.get("max_file_bytes")) is int and p["max_file_bytes"] > 1073741824:
+            errors.append("provenance.max_file_bytes: max 1 GiB")
+
+        seen = set()
+
+        for group, allowd, required in (
+            ("repositories", {"id", "path"}, {"id", "path"}),
+            ("inputs", {"id", "path", "kind"}, {"id", "path", "kind"}),
+            ("tools", {"id", "executable", "args"}, {"id", "executable"}),
+        ):
+            items = p.get(group, [])
+
+            if not isinstance(items, list):
+                errors.append(f"provenance.{group}: expected list")
+                continue
+
+            for i, item in enumerate(items):
+                label = f"provenance.{group}[{i}]"
+
+                item = _mapping(
+                    item,
+                    label,
+                    errors,
+                )
+
+                _keys(
+                    item,
+                    allowd,
+                    required,
+                    label,
+                    errors,
+                )
+
+                for key in required:
+                    if key in item:
+                        _string(
+                            item[key],
+                            f"{label}.{key}",
+                            errors,
+                            template=False,
+                        )
+
+                if not isinstance(item.get("id"), str):
+                    continue
+
+                if not NAME.fullmatch(item["id"]):
+                    errors.append(f"{label}.id: expected identifier")
+
+                if item["id"] in seen:
+                    errors.append(f"{label}.id: duplicate provenance id")
+
+                seen.add(item["id"])
+
+                if group == "inputs" and item.get("kind") not in (
+                    "script",
+                    "apk",
+                    "file",
+                ):
+                    errors.append(f"{label}.kind: expected script, apk or file")
+
+                if group == "tools":
+                    exe = item.get("executable")
+
+                    if isinstance(exe, str) and not re.fullmatch(r"[A-Za-z0-9_.+-]+", exe):
+                        errors.append(f"{label}.executable: expected bare executable name")
+
+                    args = item.get("args", ["--version"])
+
+                    if (
+                        not isinstance(args, list)
+                        or not args
+                        or any(
+                            arg not in ("--version", "-version", "version", "-v", "-V")
+                            for arg in args
+                        )
+                    ):
+                        errors.append(f"{label}.args: only version inquiry flags allowed")
+
+                if group != "tools" and isinstance(item.get("path"), str) and "${{" in item["path"]:
+                    errors.append(f"{label}.path: templates are not supported")
 
     if errors:
 

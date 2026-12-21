@@ -18,6 +18,8 @@ retry:
     - timeout
     - device_offline
     - artifact_missing
+    - process_error
+    - artifact_invalid
 
 lifecycle:
   global_setup:
@@ -132,3 +134,26 @@ artifact:
           - power
 
         min_rows: 2
+
+provenance:
+  timeout_seconds: 3.0
+  max_file_bytes: 134217728
+  repositories:
+    - id: runner_repo
+      path: .
+    - id: cookbook_repo
+      path: ../android-cookbook
+  inputs:
+    - id: power_script
+      kind: script
+      path: scripts/power_test.py
+    - id: test_apk
+      kind: apk
+      path: apks/cookbook-debug.apk
+  tools:
+    - id: python
+      executable: python3
+      args: [--version]
+    - id: adb
+      executable: adb
+      args: [version]

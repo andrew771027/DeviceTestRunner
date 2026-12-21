@@ -26,6 +26,7 @@ from runner.models import (
     StepAttemptResult,
     StepResult,
 )
+from runner.provenance import collect_provenance
 from runner.reporter import JsonReporter
 from runner.retry import RetryPolicy
 from runner.run_status import calculate_run_status
@@ -34,7 +35,7 @@ from runner.variables import StaticVariableResolver
 
 
 class DeviceTestRunner:
-    VERSION = "1.7.6"
+    VERSION = "1.7.7"
 
     def __init__(
         self,
@@ -80,6 +81,13 @@ class DeviceTestRunner:
         # immutable runtime context for lifecycle commands and artifacts.
         resolver.bind_device(config.device)
 
+        # Snapshot source/tool dependencies before creating any run directory.
+        # Untracked output paths must not contaminate Git working-tree dirty.
+        provenance_snapshot = collect_provenance(
+            config.provenance,
+            base_dir=Path.cwd(),
+        )
+
         started_at = datetime.now(timezone.utc)
 
         started_counter = time.perf_counter()
@@ -114,6 +122,9 @@ class DeviceTestRunner:
             run_dir=run_dir,
             runner_version=self.VERSION,
         )
+
+        # The dependency snapshot is fixed before the PREPARED persistence gate.
+        manifest["provenance"] = provenance_snapshot
 
         save_manifest(manifest, run_dir)
 

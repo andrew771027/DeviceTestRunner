@@ -1,5 +1,7 @@
 # Device Test Runner v1.7.3 — Configuration Validation
 
+The diagram below describes v1.7.3. In [v1.7.7](../architecture/architecture_v1.7.7.md), schema validation also checks the optional [provenance declaration](execution_provenance.md). The runner collects observations between device resolution and run directory creation.
+
 ## Learning goals
 
 Learn the difference between **structural schema** (field presence, shape, types, ranges) and **cross-field/semantic validation** (relationships between fields). Reject invalid YAML before a device is touched.

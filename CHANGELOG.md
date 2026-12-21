@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.7.7]
+
+### Added
+
+- Capture declared Git revisions and dirty state, file sizes and SHA-256 digests, and tool version observations before creating the run directory. Inspect `provenance` in the PREPARED manifest for per-item status and reasons.
+- Emit a separate dependency fingerprint only for complete, nonempty observations. Missing observations allow execution to continue. Provenance declarations stay out of configuration hashes and the resolved snapshot.
+
+### Changed
+
+- Validate bare tool names and version arguments independently. See the [configuration guide](docs/user_manual.md#追蹤執行依賴).
+- The bundled Bash sample retries process failures and invalid CSV output, then creates the files required by final validation.
+
+## [1.7.6]
+
+### Added
+
+- Compare runs with `semantic_fingerprint`, its algorithm and contract version. Explicit run directory references remain symbolic while literal paths and effective settings remain significant.
+
 ## [1.7.5]
 
 ### Fixed

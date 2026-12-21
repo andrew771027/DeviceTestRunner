@@ -6,7 +6,7 @@
 
 Device Test Runner 使用 YAML 定義裝置測試流程，執行既有的 Bash、Python、ADB 等命令，並保存每次執行的輸出與 JSON 報告。它負責安排測試步驟、驗證輸出檔案，以及依設定重試失敗步驟；裝置操作仍由你的腳本處理。
 
-目前版本為 **v1.7.5**。支援五階段測試流程、整次執行、清理範圍與步驟逾時、選擇性重試、輸出檔案驗證、程序群組清理、Ctrl+C 取消、靜態變數替換與 host 環境變數引用與裝置 runtime context。
+目前版本為 **v1.7.7**。支援五階段測試流程、整次執行、清理範圍與步驟逾時、選擇性重試、輸出檔案驗證、程序群組清理、Ctrl+C 取消、靜態變數替換、host 環境變數引用、裝置 runtime context 與執行依賴追蹤。
 
 ## 解決的痛點
 
@@ -27,6 +27,7 @@ RunnerConfig
         ↓
 DeviceTestRunner
         ├── StaticVariableResolver (先解析裝置，再解析命令與路徑)
+        ├── collect_provenance（建立 run directory 前擷取依賴）
         ├── Execution Manifest (命令執行前保存設定快照)
         ├── Lifecycle Orchestration
         ├── CleanupScope / scope watchdogs
@@ -49,20 +50,20 @@ DeviceTestRunner
 | `tests/` | 專案自動化測試 |
 | `docs/` | 架構、測試、驗收與版本文件 |
 
-詳細介面與執行流程見 [v1.7.5 架構](docs/architecture/architecture_v1.7.5.md)。
+詳細介面與執行流程見 [v1.7.7 架構](docs/architecture/architecture_v1.7.7.md)。
 
 ## 安裝
 
-需要 Python 3.11 以上、4.0 以下。程序群組清理使用 POSIX signal API。v1.7.5 的本機驗證環境為 macOS，平台驗證範圍見 [完成條件](docs/definition_of_done/definition_of_done_v1.7.5.md)。
+需要 Python 3.11 以上、4.0 以下。程序群組清理使用 POSIX signal API。平台驗證範圍見 [完成條件](docs/definition_of_done/definition_of_done_v1.7.7.md)。
 
 ### 從 GitHub Release 安裝
 
-Release 成功後，從 [GitHub Releases](https://github.com/andrew771027/DeviceTestRunner/releases) 的對應版本下載 `.whl`。在下載目錄建立虛擬環境並安裝，以下 `1.7.5` 請替換為實際已發佈的套件版本：
+Release 成功後，從 [GitHub Releases](https://github.com/andrew771027/DeviceTestRunner/releases) 的對應版本下載 `.whl`。在下載目錄建立虛擬環境並安裝，以下 `1.7.7` 請替換為實際已發佈的套件版本：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install ./devicetestrunner-1.7.5-py3-none-any.whl
+python -m pip install ./devicetestrunner-1.7.7-py3-none-any.whl
 python -I -c "import runner; print(runner.__file__)"
 ```
 
@@ -73,11 +74,11 @@ GitHub Release 附件是安裝來源；Actions artifact 是暫存建置產物。
 對應版本成功發佈到 PyPI 後，在已啟用的虛擬環境使用 pip 安裝，不需 clone 專案或安裝 Poetry：
 
 ```bash
-python -m pip install "devicetestrunner==1.7.5"
+python -m pip install "devicetestrunner==1.7.7"
 python -I -c "import runner; print(runner.__file__)"
 ```
 
-請將 `1.7.5` 替換為實際已發佈的套件版本。PyPI 發佈流程與目前的驗證狀態見 [Trusted Publishing](docs/ci/ci_pypi_trusted_publish.md)。
+請將 `1.7.7` 替換為實際已發佈的套件版本。PyPI 發佈流程與目前的驗證狀態見 [Trusted Publishing](docs/ci/ci_pypi_trusted_publish.md)。
 
 目前 wheel 只包含 `runner` Python 套件，未包含根目錄的 `main.py`、`configs/` 與 `scripts/`，也尚未註冊 `device-test-runner` CLI。安裝後可透過 Python API 使用；下方快速開始仍須使用原始碼 checkout。正式 CLI 規劃見 [Roadmap v1.8](docs/roadmap.md#v18--installable-cli)。
 
@@ -124,6 +125,8 @@ poetry run python main.py --config configs/hello.yaml
 
 完整操作、所有設定欄位的必填／選填、預設值、用途與範例，請閱讀 [使用手冊](docs/user_manual.md)。命令在 run directory 執行；引用專案腳本使用 `$DEVICE_TEST_RUNNER_ROOT`。ADB 等外部工具與裝置需自行準備，`device` 欄位提供報告資訊與模板引用，不會自動選擇裝置。
 
+想觀察重試時，從專案根目錄執行 `poetry run python main.py --config configs/basic_sample.yaml`。這個 [Bash 模擬流程](docs/user_manual.md#模擬重試與產物驗證) 不需要裝置。即使測試通過，缺少宣告的腳本或 APK 仍會使依賴蒐集狀態顯示 `PARTIAL`。
+
 靜態變數範例 [advance_sample.yaml](configs/advance_sample.yaml) 不需要裝置，會生成並驗證 CSV：
 
 ```bash
@@ -141,7 +144,9 @@ poetry run python main.py --config configs/advance_sample.yaml
 
 `configs/demo.yaml` 是特定 macOS Android 工作站範例，使用外部 android-environment／android-cookbook 絕對路徑；需替換路徑並準備 JDK、SDK、ADB 與專用 emulator host。`poetry run make demo` 會建置 APK、操作 emulator，最後停止並刪除指定 AVD；不屬於無裝置入門範例。
 
-開始執行命令前，Runner 會在 run directory 保存 `execution_manifest.json`，記錄解析後設定、設定雜湊與執行狀態。`COMPLETED` 代表結果已保存，測試是否成功仍須讀取 `result_status` 或 `result.json`。執行或收尾拋出例外時，Runner 會嘗試標記 `FAILED`；先查看 manifest 的 `errors` 與當次日誌。遮罩、指紋與寫入失敗的判讀見 [Execution Manifest](docs/variables/executioin_manifest.md)。
+比對兩次執行時，先看 `execution_manifest.json` 的 `semantic_fingerprint`。它會保留設定中的固定路徑，將 `${{ run.dir }}` 視為同一個模板。若還要比對 Git 版本、腳本或 APK 內容，請依[手冊](docs/user_manual.md#追蹤執行依賴)宣告 `provenance`。只有完整取得所有宣告項目時才會產生依賴指紋。
+
+開始執行 lifecycle 命令前，Runner 會在 run directory 保存 `execution_manifest.json`，記錄解析後設定、設定雜湊與執行狀態。`COMPLETED` 代表結果已保存，測試是否成功仍須讀取 `result_status` 或 `result.json`。執行或收尾拋出例外時，Runner 會嘗試標記 `FAILED`；先查看 manifest 的 `errors` 與當次日誌。遮罩、指紋與寫入失敗的判讀見 [Execution Manifest](docs/variables/executioin_manifest.md)。
 
 ## 執行專案測試
 
@@ -175,7 +180,7 @@ poetry run pytest -m cancelled
 poetry run pytest -m artifact
 ```
 
-測試工具與撰寫方式見 [測試指南](docs/test_guide.md)；覆蓋範圍與驗證紀錄見 [測試矩陣](docs/test_matrix/test_matrix_v1.7.5.md) 與 [完成條件](docs/definition_of_done/definition_of_done_v1.7.5.md)。
+測試工具與撰寫方式見 [測試指南](docs/test_guide.md)；覆蓋範圍與驗證紀錄見 [測試矩陣](docs/test_matrix/test_matrix_v1.7.7.md) 與 [完成條件](docs/definition_of_done/definition_of_done_v1.7.7.md)。
 
 ## 持續整合
 
@@ -211,10 +216,10 @@ poetry run pytest
 | [Process Lifecycle](docs/process_lifecycle.md) | 程序清理行為與限制 |
 | [Cancellation-Aware Cleanup](docs/cancellation_aware_cleanup.md) | v1.6.3 cleanup scope、逾時、partial artifacts 與報告優先順序 |
 | [提交檢查清單](CommitManual.md) | 提交、發佈與文件維護流程 |
-| [架構 v1.7.5](docs/architecture/architecture_v1.7.5.md) | 元件、取消路由、報告欄位與相容性 |
+| [架構 v1.7.7](docs/architecture/architecture_v1.7.7.md) | 依賴蒐集、指紋與 manifest 寫入順序 |
 | [測試指南](docs/test_guide.md) | Pytest 工具、fixture、Mock 與各版用法 |
-| [測試矩陣 v1.7.5](docs/test_matrix/test_matrix_v1.7.5.md) | 功能對應的測試與覆蓋限制 |
-| [驗收條件 v1.7.5](docs/acceptance_criteria/acceptance_criteria_v1.7.5.md) | 可觀察的預期行為 |
-| [完成條件 v1.7.5](docs/definition_of_done/definition_of_done_v1.7.5.md) | 驗證紀錄與待完成的發佈項目 |
+| [測試矩陣 v1.7.7](docs/test_matrix/test_matrix_v1.7.7.md) | 功能對應的測試與覆蓋限制 |
+| [驗收條件 v1.7.7](docs/acceptance_criteria/acceptance_criteria_v1.7.7.md) | 可觀察的預期行為 |
+| [完成條件 v1.7.7](docs/definition_of_done/definition_of_done_v1.7.7.md) | 驗證紀錄與待完成的發佈項目 |
 
 `docs/` 內的舊版文件保留當時的設計與介面，使用時請確認版本。

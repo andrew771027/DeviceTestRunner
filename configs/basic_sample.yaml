@@ -18,6 +18,8 @@ retry:
     - timeout
     - device_offline
     - artifact_missing
+    - process_error
+    - artifact_invalid
 
 lifecycle:
   global_setup:
@@ -134,7 +136,7 @@ artifact:
         min_rows: 2
 
 provenance:
-  timeout_second: 3.0
+  timeout_seconds: 3.0
   max_file_bytes: 134217728
   repositories:
     - id: runner_repo

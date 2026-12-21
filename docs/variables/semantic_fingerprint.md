@@ -1,5 +1,7 @@
 # v1.7.6 Semantic Fingerprint
 
+In v1.7.7 the optional [provenance declaration](execution_provenance.md) is excluded from the configuration digests. The original v1.7.6 contract follows.
+
 ## Contract v1
 
 SHA-256 over UTF-8 JSON of `{contract_version: 1, config: ...}`. Sort mapping keys recursively, compact separators, preserve Unicode and list order, reject non-finite floats. No shell parsing, path normalization, or numeric coercion. All RunnerConfig fields are included, even descriptive metadata and unused variables (conservative configuration identity, not behavioral equivalence).

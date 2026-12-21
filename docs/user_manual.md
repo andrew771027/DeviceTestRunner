@@ -1,6 +1,6 @@
 # Device Test Runner 使用手冊
 
-適用版本：v1.7.5。本手冊說明如何設定、執行與判讀測試。需要 Python 3.11 以上、4.0 以下。安裝步驟見 [README](../README.md#安裝)。
+適用版本：v1.7.7。本手冊說明如何設定、執行與判讀測試。需要 Python 3.11 以上、4.0 以下。安裝步驟見 [README](../README.md#安裝)。
 
 先完成第一個流程，再依需要查閱設定參考。本文的「必填／選填」以 YAML 經 ConfigLoader 載入的行為為準；Python API 的差異另行說明。
 
@@ -10,6 +10,7 @@
 - [使用靜態變數](#使用靜態變數)
 - [路徑與環境變數](#路徑與環境變數)
 - [CLI 與結果判讀](#cli-與結果判讀)
+- [追蹤執行依賴](#追蹤執行依賴)
 - [檢查 Execution Manifest](#檢查-execution-manifest)
 - [透過 Python API 取消](#透過-python-api-取消)
 
@@ -69,13 +70,21 @@ command: bash "$DEVICE_TEST_RUNNER_ROOT/scripts/run_scenario.sh"
 
 使用 ADB 等外部命令前，需自行安裝工具並確認裝置連線。`device` 欄位用於報告資料，裝置選擇仍需在命令中指定。
 
-專案另提供 [basic_sample.yaml](../configs/basic_sample.yaml)，展示多個階段、重試與驗證規則：
+### 模擬重試與產物驗證
+
+從專案根目錄執行 [basic_sample.yaml](../configs/basic_sample.yaml)。範例用 Bash 模擬刷機和播放，不需要連接裝置。
 
 ```bash
 poetry run python main.py --config configs/basic_sample.yaml
 ```
 
-此設定包含失敗命令與缺少產物的情境，適合觀察失敗處理，不應以全部通過作為安裝成功的條件。
+在 `artifacts/sample_device_config/` 下開啟本次執行目錄，對照 `result.json` 與各次嘗試的記錄。
+
+1. `run_unstable_command` 前兩次以狀態碼 1 結束，觸發 `process_error` 重試，第三次成功。
+2. `run_retry_command` 每次都以狀態碼 0 結束。第一次的 CSV 缺少 `power` 欄，第二次只有一筆資料，兩次都由 `after_step` 驗證觸發 `artifact_invalid` 重試。第三次的 `results/retry.csv` 有兩筆有效資料。
+3. teardown 建立其餘驗證所需的檔案與目錄。所有必要驗證通過後，預期 `summary.status` 為 `PASSED`。
+
+另看 `execution_manifest.json` 的 `provenance`。範例查詢 Git、`python3 --version` 和 `adb version`。請將 `../android-cookbook`、`scripts/power_test.py`、`apks/cookbook-debug.apk` 換成實際路徑，或移除不需追蹤的項目。缺少檔案或工具時，蒐集結果可為 `PARTIAL`，詳見[追蹤執行依賴](#追蹤執行依賴)。
 
 ## 常用詞彙
 
@@ -225,6 +234,7 @@ YAML 根節點必須是 mapping（鍵值表）。欄位名稱區分大小寫；`
 | `artifact` | 必填 | mapping；無預設 | 指定輸出目錄與驗證規則 | `output_dir: artifacts` |
 | `variables` | 選填 | mapping；省略為 `{}`，null 不合法 | 定義固定 scalar 值，供 device.serial、command、step timeout 與驗證 path 引用 | `step_timeout: 5` |
 | `retry` | 選填 | mapping；最多一次、不延遲、不重試 | 指定可重試失敗與上限 | `max_attempts: 3` |
+| `provenance` | 選填 | mapping，省略時不蒐集 | [追蹤執行依賴](#追蹤執行依賴) | `{inputs: [{id: entry, kind: script, path: main.py}]}` |
 | `run_timeout_seconds` | 選填 | 有限正數；省略／null 為不限時 | 限制 normal scope，含準備、scenario 與 retry delay | `3600` |
 | `cleanup_timeout_seconds` | 選填 | 有限正數；省略／null 為不限時 | teardown 與 global_teardown 共用清理預算 | `60` |
 
@@ -374,7 +384,7 @@ poetry run python main.py --config configs/advance_sample.yaml
 
 可替換欄位包含 `device.serial`，以及全部 lifecycle stages 的 `command`、`timeout_second` 與全部 artifact validation rules 的 `path`。其他欄位如 `artifact.output_dir`、scope timeouts、retry、device.product、device.build 與 expected_json_values 不會套用模板。整段引用數字不能用作 command 或 path；這些欄位解析後必須是字串。timeout 拒絕數字字串、bool、零、負數、NaN 與 Infinity，Python API 經 `run()` 執行時也適用。
 
-ConfigLoader 驗證定義但保留模板。Runner 先建立 host environment 快照並解析 device.serial，並綁定三個 device 欄位，再建立 run directory；同一 resolver 隨後更新 run.dir 並解析其餘欄位，最後啟動 watchdog 與第一個 subprocess。原始設定不變；同一份設定執行兩次會引用各自的 run directory。
+ConfigLoader 驗證定義但保留模板。Runner 先建立 host environment 快照並解析 device.serial，並綁定三個 device 欄位，接著蒐集依賴，再建立 run directory；同一 resolver 隨後更新 run.dir 並解析其餘欄位，最後啟動 watchdog 與第一個 lifecycle 命令。原始設定不變；同一份設定執行兩次會引用各自的 run directory。
 
 無效名稱或定義在載入時拋出 `VariableResolutionError`；未知變數、不完整模板、錯誤欄位型別在執行前拋出同一錯誤。目錄可能已建立，這類錯誤不產生正常 FAILED 報告。CLI 未捕捉此例外，會顯示 traceback。
 
@@ -479,7 +489,7 @@ YAML 支援 `${{ vars.NAME }}`、`${{ run.dir }}` 、`${{ env.NAME }}` 與三個
 
 CLI 第一次 Ctrl+C／SIGINT 會呼叫 `token.cancel()`；第二次會拋出 `KeyboardInterrupt`，可能中斷 cleanup 與報告寫入。CLI 正常完成回傳 0、FAILED 回傳 1、CANCELLED 或 run 期間的 KeyboardInterrupt 回傳 130。SIGTERM 尚未接到 token。
 
-Python API 由呼叫端持有 token 並呼叫 `cancel()`。以下示範沿用載入的 configuration，在兩秒後提出取消請求：
+Python API 由呼叫端持有 token 並呼叫 `cancel()`。以下示範沿用載入的 configuration，在兩秒後提出取消請求。入門流程可能提早完成。若要觀察取消，可先將入門 YAML 的 command 改為 `sleep 10`。
 
 ```python
 from pathlib import Path
@@ -495,7 +505,7 @@ from runner.process import ProcessTerminator
 from runner.reporter import JsonReporter
 from runner.runner import DeviceTestRunner
 
-config = ConfigLoader().load("configs/basic_sample.yaml")
+config = ConfigLoader().load("configs/hello.yaml")
 classifier = FailureClassifier()
 runner = DeviceTestRunner(
     executor=SubprocessExecutor(
@@ -603,7 +613,7 @@ artifacts/
     "device_serial": "demo",
     "device_product": "demo",
     "device_build": "demo",
-    "runner_version": "1.7.5",
+    "runner_version": "1.7.7",
     "started_at": "2026-09-12T00:00:00+00:00",
     "finished_at": "2026-09-12T00:00:01+00:00",
     "cancel_requested": false,
@@ -667,21 +677,60 @@ artifacts/
 結果消費端應以 `summary.status` 判斷 run；Python API 的 `RunResult.passed` 只於 status 為 `PASSED` 時回傳 true。單次 attempt 請讀取 `success`、`failure_type`、`timed_out` 與 `cancelled`。
 
 
+## 追蹤執行依賴
+
+將以下片段加到入門 YAML 頂層，從專案根目錄執行同一條 CLI 命令。只要 `main.py` 可讀且在限制內，就能在 `execution_manifest.json` 的 `provenance.inputs.items[0]` 看到 `sha256` 與 `size_bytes`。若在 Git 工作樹內且已安裝 Git，可把 `repositories: []` 改為 `repositories: [{id: repo, path: .}]`，另記錄 `commit` 和 `dirty`（含未追蹤檔案）。
+
+```yaml
+provenance:
+  timeout_seconds: 3
+  max_file_bytes: 134217728
+  repositories: []
+  inputs:
+    - {id: entry, kind: script, path: main.py}
+  tools:
+    - {id: python, executable: python3, args: [--version]}
+```
+
+Runner 只蒐集明列的項目。相對路徑以啟動 Runner 時的工作目錄為準，也可用絕對路徑。路徑不接受模板。蒐集發生在建立 run directory 和啟動 run 計時之前，外層 worker 另有 0.5 秒緩衝。
+
+| YAML 欄位 | 必填與型別 | 預設值 | 用途與範例 |
+| --- | --- | --- | --- |
+| `provenance.timeout_seconds` | 選填，數字 | `3.0` | 全部項目共用 0.01 至 30 秒，例如 `5` |
+| `provenance.max_file_bytes` | 選填，整數 | `134217728` | 每檔 1 至 1073741824 bytes，例如 `1048576` |
+| `provenance.repositories`、`provenance.inputs`、`provenance.tools` | 選填，物件清單 | 各為 `[]` | 依序指定 Git 目錄、檔案、版本查詢，見上例 |
+| `provenance.repositories[].id`、`provenance.inputs[].id`、`provenance.tools[].id` | 各項必填，字串 | 無 | 跨組唯一，符合 `[A-Za-z_][A-Za-z0-9_]*`，如 `entry`。會寫入報告，避免敏感名稱 |
+| `provenance.repositories[].path` | 必填，字串 | 無 | Git 工作樹目錄，例如 `.` |
+| `provenance.inputs[].path` | 必填，字串 | 無 | 一般檔案，例如 `main.py` |
+| `provenance.inputs[].kind` | 必填，字串 | 無 | `script`、`apk` 或 `file`，三者都按原始位元組計算 SHA-256 |
+| `provenance.tools[].executable` | 必填，字串 | 無 | 從 PATH 尋找工具，例如 `python3`。名稱須符合 `[A-Za-z0-9_.+-]+`，不可包含路徑 |
+| `provenance.tools[].args` | 選填，字串清單 | `["--version"]` | 非空清單，每項限 `--version`、`-version`、`version`、`-v` 或 `-V`。例如 adb 使用 `["version"]` |
+
+請使用可信的 PATH。上例需要 `python3`，若只想追蹤檔案，請省略 `tools`。收集器不經 shell 執行工具，從 stdout 與 stderr 串接後的前 65536 個字元取第一個符合格式的點分數字版本。
+
+省略 `provenance`（Python 的 `RunnerConfig.provenance=None`）會得到 `NOT_PROVIDED`。YAML 的區塊與清單不接受 `null`。空物件或全空清單得到 `PARTIAL`，空組別標為 `NOT_PROVIDED`。有宣告且全部取得時，`complete=true`、狀態為 `COLLECTED`。否則依賴指紋為 `null`，請查看各項的 `status` 與 `reason`。
+
+非 Git 目錄等不適用項目標為 `NOT_APPLICABLE`，缺檔或逾時等標為 `UNAVAILABLE`，彙總為 `PARTIAL`。整個 worker 失敗或逾時則頂層為 `UNAVAILABLE`。這些狀態不會自行判定測試失敗。詳見[蒐集契約](variables/execution_provenance.md)。
+
 ## 檢查 Execution Manifest
 
-每次 run 在解析裝置、lifecycle 與 artifact validation 後，第一個 subprocess 啟動前，自動將 `execution_manifest.json` 寫入 run directory。不需額外 YAML 或 CLI 設定；沒有關閉開關。既有 `result.json` schema 與 `RunResult` 不增加 manifest 路徑欄位，兩者以所在目錄關聯。
+每次 run 在解析裝置、lifecycle 與 artifact validation 後，第一個 lifecycle 命令 啟動前，自動將 `execution_manifest.json` 寫入 run directory。不需額外 YAML 或 CLI 設定；沒有關閉開關。既有 `result.json` schema 與 `RunResult` 不增加 manifest 路徑欄位，兩者以所在目錄關聯。
 
 | 輸出欄位 | 型別／出現時機 | 意義 |
 | --- | --- | --- |
 | `schema_version` | integer，固定 1 | Manifest 格式版本 |
-| `runner_version` | string | Runner 版本，1.7.5 |
+| `runner_version` | string | Runner 版本，1.7.7 |
 | `created_at` | string | 建立快照的 UTC ISO timestamp |
 | `python_version` | string | 執行中的 Python 版本 |
 | `platform.system`, `platform.machine` | string | 主機平台與架構 |
 | `run_dir` | string | 絕對 run directory |
+| `semantic_fingerprint` | string | 排除 provenance，保留明確的 run.dir 模板，納入其他有效設定值 |
+| `semantic_fingerprint_algorithm`、`semantic_fingerprint_contract_version` | string、integer | `sha256`、`1` |
+| `provenance` | object | 執行前的依賴快照，原始宣告排除於兩種設定雜湊之外 |
+| `provenance.dependency_fingerprint` | object 或 null | 完整時含 `algorithm`、`contract_version` 與 `value`，依各組 id 排序計算 |
 | `source_config_sha256` | string，64 位十六進位 | 遮罩後原始 dataclass 設定的 canonical JSON SHA-256，不是 YAML 原始檔雜湊 |
 | `resolved_config_sha256` | string，64 位十六進位 | 遮罩後解析設定的 canonical JSON SHA-256 |
-| `resolved_config` | object | 整份 RunnerConfig 快照；device、lifecycle 與 artifact.validation 使用解析後值，其他欄位保留設定值 |
+| `resolved_config` | object | 排除 provenance 的 RunnerConfig 快照；device、lifecycle 與 artifact.validation 使用解析後值，其他欄位保留設定值 |
 | `status` | string | 首次寫入為 `PREPARED`；結果保存成功後更新為 `COMPLETED`；執行或收尾拋出例外時嘗試更新為 `FAILED` |
 | `result_status` | string，嘗試完成時加入 | 同 `result.json` 的 `summary.status` |
 | `finished_at` | string，完成或失敗時加入 | `COMPLETED` 使用報告的 UTC 結束時間；`FAILED` 使用嘗試寫入失敗狀態的時間 |
@@ -694,6 +743,8 @@ artifacts/
 
 狀態流程圖與功耗測試的判讀範例見 [Execution Manifest 指南](variables/executioin_manifest.md#reading-manifest-and-report-status)。
 
-雜湊使用排序鍵、無多餘空白、UTF-8（不轉義 Unicode）的 JSON；不能序列化的值以 `str` 表示。原始設定本身不存入 manifest，僅保留其雜湊。解析後路徑若含 run.dir，不同 run 的 resolved hash 可不同。相同雜湊不保證裝置狀態、外部腳本或工具版本相同。
+比較指紋時先確認演算法與契約版本一致。[語意指紋](variables/semantic_fingerprint.md) 使用未遮罩的有效設定，低熵值可能被猜出，請限制 manifest 存取。依賴指紋相同也只代表已宣告的觀測值一致。
+
+兩個設定快照雜湊使用排序鍵、無多餘空白、UTF-8（不轉義 Unicode）的 JSON；不能序列化的值以 `str` 表示。原始設定本身不存入 manifest，僅保留其雜湊。解析後路徑若含 run.dir，不同 run 的 resolved hash 可不同。相同雜湊不保證裝置狀態、外部腳本或工具版本相同。
 
 遮罩會在設定快照的字串值搜尋原始設定中 `${{ env.NAME }}` 引用的所有非空環境值，並以 `[REDACTED:env.NAME]` 標記。重疊區段合併成一個標記，名稱依排序列出，例如 `[REDACTED:env.A,env.B]`。設定鍵、未引用或轉換後的值，以及 `result.json` 和 stdout／stderr 在此遮罩範圍之外。完整契約見 [Execution Manifest](variables/executioin_manifest.md)。

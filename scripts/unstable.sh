@@ -2,7 +2,7 @@
 
 COUNTER_FILE="$RUN_ARTIFACT_DIR/retry_counter.txt"
 
-if [ ! -f "COUNTER_FILE" ]; then
+if [ ! -f "$COUNTER_FILE" ]; then
     echo "0" > "$COUNTER_FILE"
 fi
 

@@ -1,8 +1,5 @@
 # Device Test Runner v1.7.7 — Execution Provenance
 
-> **Contract v1** — Source code, unit + integration tests, and Specification by Example.
-> Implementation baseline: v1.7.6 teaching ZIP previously produced in this project. The linked GitHub `main` was independently inspected: version 1.7.6, `RunnerConfig` in `runner/models.py`, `build_manifest` in `runner/manifest.py`, and the PREPARED persistence gate in `runner/runner.py`. This package is an integration reference; do not treat it as a commit already applied to GitHub.
-
 ## Motivation: config identity is not dependency identity
 
 DTR v1.7.6 `semantic_fingerprint` describes a canonicalized test configuration. Two runs may share YAML fields, device serial, lifecycle commands and `run.dir` normalization but execute *different bytes* if the APK or script at the same path was replaced. Git HEAD can remain unchanged when working-tree files are edited. Tool versions may change independently of either.
@@ -13,7 +10,7 @@ v1.7.7 **retains**:
 - `resolved_config_sha256`
 - `semantic_fingerprint` plus its `algorithm` and `contract_version`.
 
-It **adds** `manifest.provenance` with Git, input file and tool observations and an independent `dependency_fingerprint` when collection is complete. The v1.7.6 canonicalization excludes only the new *observational* `RunnerConfig.provenance` declaration; earlier hash values remain consistent for the same pre-v1.7.7 configuration.
+It **adds** `manifest.provenance` with Git, input file and tool observations and an independent `dependency_fingerprint` when collection is complete. The v1.7.7 canonicalization excludes the `RunnerConfig.provenance` declaration; earlier hash values remain consistent for the same pre-v1.7.7 configuration.
 
 ## Responsibility boundaries
 
@@ -49,7 +46,7 @@ Execute → Cleanup → result.json atomic save → COMPLETED manifest
 
 ## How to declare input / tool provenance
 
-See `configs/provenance_example.yaml`. The YAML `provenance` section is optional:
+Append this optional fragment to the [quick start](../../README.md#快速開始) and run from the repository root with Git and `python3` on PATH.
 
 ```yaml
 provenance:
@@ -57,19 +54,16 @@ provenance:
   max_file_bytes: 134217728
   repositories:
     - {id: runner_repo, path: .}
-    - {id: cookbook_repo, path: ../android-cookbook}
   inputs:
-    - {id: power_script, kind: script, path: scripts/power_test.py}
-    - {id: apk_under_test, kind: apk, path: apks/cookbook-debug.apk}
+    - {id: entry, kind: script, path: main.py}
   tools:
-    - {id: python, executable: python3, args: [--version]}
-    - {id: adb, executable: adb, args: [version]}
+    - {id: python, executable: python3}
 ```
 
 - `id` is unique across all groups; `[A-Za-z_][A-Za-z0-9_]*`.
 - Paths are relative to the **Runner's working directory** (`Path.cwd()`), or absolute. This is **not** the YAML directory; invoke DTR from the repository root. Paths are not written to the provenance JSON.
 - `inputs[].kind` is `script`, `apk`, or `file`. All three are regular-file SHA-256; kinds are labels, not parsers.
-- Tool `executable` is a **bare executable name** resolved from `PATH` (no path separators). Only version inquiry tokens `--version`, `-version`, `version`, `-v`, `-V` are allowed. Tools are executed with `shell=False`. This reduces accidental arbitrary execution but does not make an untrusted PATH safe.
+- Use a trusted executable from `PATH`. YAML requires a bare name matching `[A-Za-z0-9_.+-]+`. The collector runs it without a shell. Omitted `args` defaults to `["--version"]`. Explicit arguments must form a nonempty list containing only `--version`, `-version`, `version`, `-v` or `-V`. For Android platform tools, use `{id: adb, executable: adb, args: [version]}`.
 - No automatic shell parsing or discovery from arbitrary lifecycle commands is performed. Declare dependencies explicitly.
 - `timeout_seconds` defaults to 3 s and is capped at 30 s; the outer worker has a 0.5 s process-start/transport allowance. Timeouts are best-effort for subprocess descendants (details below).
 - `max_file_bytes` defaults to 128 MiB and max allowed is 1 GiB. Larger files produce `UNAVAILABLE / FILE_TOO_LARGE`; production APKs above this limit need an explicit higher setting.
@@ -134,7 +128,7 @@ When **all declared** entries are `COLLECTED`, `complete=true` and `dependency_f
 
 ## Ordering / failure contract
 
-1. `ConfigLoader` rejects unsafe declarations before a run starts.
+1. `ConfigLoader` checks declarations before execution, including tool names and arguments independently.
 2. Resolve `device` and snapshot environment, then collect dependencies in a **separate subprocess** before creating a run directory. The collector receives declarations through stdin and returns sanitized JSON through stdout.
 3. A missing tool/file/Git is **observational**, not a test failure; the Runner persists a `PARTIAL`/`UNAVAILABLE` record and proceeds unless unrelated startup fails. No silent empty values.
 4. Create run directory and resolve lifecycle / artifacts; calculate **legacy** hashes and semantic fingerprint.
@@ -146,9 +140,9 @@ Potential policy extension: `provenance.require_complete=true` to fail closed. *
 ## Security and deadline limitations
 
 - Do not add credentials as provenance inputs. Hashed file contents can still create offline guessing or data-classification concerns; choose inputs explicitly.
-- Raw stdout/stderr/exception messages are never copied to provenance. The version parser extracts only a numeric dotted token from the first 64 KiB of tool output.
-- File hashing reads at most `max_file_bytes`; tool and Git calls honor the remaining deadline. Parent process kills the collector on timeout after the budget plus 0.5 s allowance.
-- **Important**: The current outer `subprocess.run(... timeout=...)` terminates its direct worker process; grandchildren spawned by a version command can remain alive on some hosts. For hardened production implementation use process-group termination and OS resource restrictions. Tests verify the parent API's bounded return, not a full hostile process-tree cleanup proof.
+- Raw stdout/stderr/exception messages are never copied to provenance. The version parser extracts only a numeric dotted token from the first 65,536 characters of concatenated stdout and stderr after capture.
+- File hashing rejects files exceeding `max_file_bytes`; tool and Git calls honor the remaining deadline. Parent process kills the collector on timeout after the budget plus 0.5 s allowance.
+- **Important**: The current outer `subprocess.run(... timeout=...)` terminates its direct worker process; grandchildren spawned by a version command can remain alive on some hosts. For hardened production implementation use process-group termination and OS resource restrictions. The current provenance tests do not exercise this timeout path.
 - Time checking inside file hashing is cooperative; a blocked filesystem read remains subject to the outer process timeout.
 - Git commands use `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null` and do not persist filenames or commit messages. A hostile Git repository / PATH is still outside the security boundary.
 - Existing `result.json` and scenario subprocess logs are **not** sanitized by this feature, consistent with v1.7.5 limitations.
@@ -156,16 +150,10 @@ Potential policy extension: `provenance.require_complete=true` to fail closed. *
 ## Tests and acceptance
 
 ```bash
-python -m pip install -e .
-python -m pytest -q tests/
-python -m pytest -q tests/test_execution_provenance.py
+poetry run pytest -q tests/test_unit/test_execution_provenance.py
 ```
 
-- Tests create a **real** temporary Git repo and verify commit, dirty and commit-change effects.
-- Tests modify script and APK bytes at unchanged paths and run the actual DeviceTestRunner twice/three times.
-- Tests create fake version executables to verify normalizing version differences and dropping surrounding sensitive output.
-- Tests exercise invalid declarations, non-Git directories, missing tool/version/file, file size limits, timeout, PREPARED ordering and legacy fingerprint compatibility.
-- See `specs/execution_provenance.feature` for executable-style BDD scenarios (plain Gherkin specifications; not wired to Behave).
+See the [test matrix](../test_matrix/test_matrix_v1.7.7.md) for real Git operations, synthetic file and tool inputs, persistence checks and coverage gaps.
 
 ## Workstation example / limits of reproducibility
 

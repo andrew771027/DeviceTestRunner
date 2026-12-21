@@ -1,6 +1,6 @@
 # Device Test Runner Roadmap
 
-目前已實作 v1.7.5 Execution Reliability and Safe Finalization。套件與 runtime 為 1.7.5；平台驗證與發佈狀態見 [完成條件](definition_of_done/definition_of_done_v1.7.5.md)。
+目前套件與 runtime 為 1.7.7。已實作執行依賴蒐集與工具宣告驗證。見[完成條件](definition_of_done/definition_of_done_v1.7.7.md)。
 
 本文件保留各版本的功能規劃。`Completed` 表示該節記錄的功能已完成；`Planned` 與 `Future` 表示尚未實作。實際發佈條件與驗證結果請見各版本的完成條件文件。
 
@@ -680,9 +680,9 @@ Implemented。套件最低需求為 Python 3.11，CI 單元測試矩陣涵蓋 Py
 
 #### 目標與範圍
 
-* [ ] 定義與 run directory 無關的 semantic fingerprint，保留既有設定快照 hash 的用途與相容性。
-* [ ] 明確定義 canonicalization、納入欄位與排除的 runtime 欄位；保留影響執行語意的路徑與參數差異。
-* [ ] 在 manifest 記錄 fingerprint 與演算法／契約版本，供後續比較與重現檢查使用。
+* [x] 定義與 run directory 無關的 semantic fingerprint，保留既有設定快照 hash 的用途與相容性。
+* [x] 明確定義 canonicalization、納入欄位與排除的 runtime 欄位；保留影響執行語意的路徑與參數差異。
+* [x] 在 manifest 記錄 fingerprint 與演算法／契約版本，供後續比較與重現檢查使用。
 
 #### 驗收與依賴
 
@@ -690,15 +690,15 @@ Implemented。套件最低需求為 Python 3.11，CI 單元測試矩陣涵蓋 Py
 
 #### 狀態
 
-Planned。
+Implemented。見[語意指紋契約](variables/semantic_fingerprint.md)。
 
 ### v1.7.7 — Execution Provenance
 
 #### 目標與範圍
 
-* [ ] 保存 Git commit 與 working-tree dirty 狀態、腳本與 APK 的內容雜湊，以及 Runner／相關工具版本。
-* [ ] 定義需追蹤的輸入與工具如何宣告、蒐集時機，以及未提供、不適用、無法取得時的表示方式。
-* [ ] 將設定 fingerprint 與實際輸入版本共同記錄，明確區分設定相同與執行依賴相同。
+* [x] 保存 Git commit 與 working-tree dirty 狀態、腳本與 APK 的內容雜湊，以及 Runner／相關工具版本。
+* [x] 定義需追蹤的輸入與工具如何宣告、蒐集時機，以及未提供、不適用、無法取得時的表示方式。
+* [x] 將設定 fingerprint 與實際輸入版本共同記錄，明確區分設定相同與執行依賴相同。
 
 #### 驗收與依賴
 
@@ -706,7 +706,10 @@ Planned。
 
 #### 狀態
 
-Planned。
+Implemented。見[執行依賴契約](variables/execution_provenance.md)。
+
+* [x] 分別驗證工具名稱與版本查詢參數，並以 basic_sample.yaml 測試載入。
+* [x] 驗證 worker 逾時、非零退出與無效 JSON 時仍可完成測試，並確認缺少工具時保留其他觀測值。見[測試矩陣](test_matrix/test_matrix_v1.7.7.md)。
 
 ### v1.7.8 — Secret Management
 
@@ -744,7 +747,7 @@ Planned。重現執行的驗收以輸入與流程可重建為範圍，量測結�
 
 ### v1.7.x 發佈驗證與里程碑順序
 
-預定版本順序為 v1.7.5 可靠性 → v1.7.6 fingerprint → v1.7.7 provenance → v1.7.8 secret 管理 → v1.7.9 重現執行，再由 v1.8 提供獨立的安裝與 CLI 介面。可靠性中的發佈阻擋修正須優先處理；各版本可獨立驗收，v1.9 Recorder Lifecycle 可在可靠性基礎穩定後平行規劃，無須等待全部重現能力完成。
+已實作 v1.7.5 可靠性、v1.7.6 fingerprint 與 v1.7.7 provenance。後續順序為 v1.7.8 secret 管理 → v1.7.9 重現執行，再由 v1.8 提供獨立的安裝與 CLI 介面。可靠性中的發佈阻擋修正須優先處理；各版本可獨立驗收，v1.9 Recorder Lifecycle 可在可靠性基礎穩定後平行規劃，無須等待全部重現能力完成。
 
 以下檢查適用於各待發佈版本，逐版記錄證據：
 
@@ -1644,13 +1647,13 @@ Done
 
 ## 開發優先順序
 
-目前已實作 v1.7.5 例外收尾與 manifest 遮罩。接下來的開發優先順序：
+目前已實作 v1.7.7 執行依賴蒐集。接下來的開發優先順序：
 
 ```text
 1. 程序清理的平台驗證與發佈確認
 2. v1.6.2 CLI timeout exit code、平台驗證與發佈
 3. v1.6.3 cleanup 邊界測試與 v1.7.5 的 CI 矩陣驗證
-4. 優先修正 v1.7.x 發佈阻擋缺陷；依序推進 v1.7.6 fingerprint、v1.7.7 provenance、v1.7.8 secret 管理與 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
+4. 優先修正 v1.7.x 發佈阻擋缺陷；推進 v1.7.8 secret 管理與 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
 5. v1.9 Recorder Lifecycle
 6. v1.10 Hook and Teardown Guarantees
 7. v1.11 Execution Summary

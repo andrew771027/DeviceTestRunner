@@ -523,20 +523,20 @@ def validate_schema(raw: dict) -> None:
                 if group == "tools":
                     exe = item.get("executable")
 
-                    if isinstance(exe, str) and not re.fullmatch(r"[A-Z-a-z0-9_.+-]", exe):
+                    if isinstance(exe, str) and not re.fullmatch(r"[A-Za-z0-9_.+-]+", exe):
                         errors.append(f"{label}.executable: expected bare executable name")
 
-                        args = item.get("args", ["--version"])
+                    args = item.get("args", ["--version"])
 
-                        if (
-                            not isinstance(args, list)
-                            or not args
-                            or any(
-                                arg not in ("--version", "-version", "version", "-v", "-V")
-                                for arg in args
-                            )
-                        ):
-                            errors.append(f"{label}.args: only version inquiry flags allowed")
+                    if (
+                        not isinstance(args, list)
+                        or not args
+                        or any(
+                            arg not in ("--version", "-version", "version", "-v", "-V")
+                            for arg in args
+                        )
+                    ):
+                        errors.append(f"{label}.args: only version inquiry flags allowed")
 
                 if group != "tools" and isinstance(item.get("path"), str) and "${{" in item["path"]:
                     errors.append(f"{label}.path: templates are not supported")

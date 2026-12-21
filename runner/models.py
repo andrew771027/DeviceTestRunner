@@ -126,6 +126,7 @@ class RunnerConfig:
     run_timeout_seconds: float | None = None
     cleanup_timeout_seconds: float | None = None
     variables: dict[str, str | int | float | bool] = field(default_factory=dict)
+    provenance: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

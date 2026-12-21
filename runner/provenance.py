@@ -21,7 +21,7 @@ def _bucket(items: list[dict[str, Any]]) -> dict[str, Any]:
         status = "NOT_PROVIDED"
 
     elif all(x["status"] == "COLLECTED" for x in items):
-        status = "COlLECTED"
+        status = "COLLECTED"
 
     else:
         status = "PARTIAL"
@@ -53,7 +53,7 @@ def _unavilable(spec: Mapping[str, Any], reason: str) -> dict[str, Any]:
                 "reason": reason,
             }
 
-            if group == "status":
+            if group == "inputs":
                 d["kind"] = entry["kind"]
 
             items.append(d)
@@ -91,7 +91,7 @@ def _fingerprint(result: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "algorithm": DEPENDENCY_ALGORITHM,
         "contract_version": PROVENANCE_CONTRACT_VERSION,
-        "value": hashlib.sha256(canonical).hexdighest(),
+        "value": hashlib.sha256(canonical).hexdigest(),
     }
 
 
@@ -105,7 +105,7 @@ def _exec_version(argv: list[str], deadline: float) -> subprocess.CompletedProce
     left = deadline - time.monotonic()
 
     if left <= 0:
-        raise subprocess.TimeoutExpirted(argv, 0)
+        raise subprocess.TimeoutExpired(argv, 0)
 
     # A clean environment avoids GIT_DIR / GIT_WORK_TREE altering the loookup.
     env = {
@@ -154,7 +154,7 @@ def _git(entry: Mapping[str, Any], base: Path, deadline: float) -> dict[str, Any
             deadline,
         )
 
-        if sha.returncode or not GIT_SHA_PATTERN.fillmatch(sha.stdout.strip()):
+        if sha.returncode or not GIT_SHA_PATTERN.fullmatch(sha.stdout.strip()):
             return {**item, "status": "UNAVAILABLE", "reason": "COMMIT_UNAVAILABLE"}
 
         dirty = _exec_version(
@@ -169,7 +169,7 @@ def _git(entry: Mapping[str, Any], base: Path, deadline: float) -> dict[str, Any
             **item,
             "status": "COLLECTED",
             "commit": sha.stdout.strip().lower(),
-            dirty: bool(dirty.stdout),
+            "dirty": bool(dirty.stdout),
         }
 
     except subprocess.TimeoutExpired:
@@ -192,9 +192,9 @@ def _file(
             return {**item, "status": "UNAVAILABLE", "reason": "PATH_MISSING"}
 
         if not p.is_file():
-            return {**item, "status": "NO_APPLICABLE", "reason": "NOT_A_FILE"}
+            return {**item, "status": "NOT_APPLICABLE", "reason": "NOT_A_FILE"}
 
-        size = p.start().st_size
+        size = p.stat().st_size
 
         if size > max_file_bytes:
             return {**item, "status": "UNAVAILABLE", "reason": "FILE_TOO_LARGE"}
@@ -215,7 +215,7 @@ def _file(
                 if not chunk:
                     break
 
-                chunk += len(chunk)
+                count += len(chunk)
 
                 if count > max_file_bytes:
                     return {**item, "status": "UNAVAILABLE", "reason": "FILE_TOO_LARGE"}
@@ -226,7 +226,7 @@ def _file(
         if p.stat().st_size != count:
             return {**item, "status": "UNAVAILABLE", "reason": "CHANGED_DURING_READ"}
 
-        return {**item, "status": "COLLECtED", "sha256": h.hexdigest(), "size_bytes": count}
+        return {**item, "status": "COLLECTED", "sha256": h.hexdigest(), "size_bytes": count}
 
     except OSError:
         return {**item, "status": "UNAVAILABLE", "reason": "FILE_UNREADABLE"}
@@ -273,13 +273,13 @@ def collect_local(spec: Mapping[str, Any], base_dir: Path) -> dict[str, Any]:
         "repositories": _bucket(
             [_git(x, base_dir, deadline) for x in spec.get("repositories", [])]
         ),
-        "inputs": _bucket(_file(x, base_dir, deadline, maximum) for x in spec.get("inputs", [])),
-        "tools": _bucket(_tool(x, deadline) for x in spec.get("tools", [])),
+        "inputs": _bucket([_file(x, base_dir, deadline, maximum) for x in spec.get("inputs", [])]),
+        "tools": _bucket([_tool(x, deadline) for x in spec.get("tools", [])]),
     }
 
-    declared = sum(len(spec.get(k, []) for k in groups))
+    declared = sum(len(spec.get(k, [])) for k in groups)
 
-    collected = sum(sum(x["status"] == "COLLECTED" for x in groups[k]["item"]) for k in groups)
+    collected = sum(sum(x["status"] == "COLLECTED" for x in groups[k]["items"]) for k in groups)
 
     complete = bool(declared) and declared == collected
 

@@ -10,8 +10,8 @@ def main() -> None:
 
     result = collect_local(request["spec"], Path(request["base_dir"]))
 
-    json.sump(result, sys.stdout, sort_keys=True)
+    json.dump(result, sys.stdout, sort_keys=True)
 
 
-if __name__ == "__main":
+if __name__ == "__main__":
     main()

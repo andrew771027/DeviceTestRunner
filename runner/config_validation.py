@@ -434,7 +434,7 @@ def validate_schema(raw: dict) -> None:
         )
         _keys(
             p,
-            {"repositories", "input", "tools", "timeout_seconds", "max_file_byres"},
+            {"repositories", "inputs", "tools", "timeout_seconds", "max_file_bytes"},
             set(),
             "provenance",
             errors,
@@ -513,7 +513,11 @@ def validate_schema(raw: dict) -> None:
 
                 seen.add(item["id"])
 
-                if group == "inputs" and item.get("kind") not in ("script", "apk", "file"):
+                if group == "inputs" and item.get("kind") not in (
+                    "script",
+                    "apk",
+                    "file",
+                ):
                     errors.append(f"{label}.kind: expected script, apk or file")
 
                 if group == "tools":
@@ -534,7 +538,7 @@ def validate_schema(raw: dict) -> None:
                         ):
                             errors.append(f"{label}.args: only version inquiry flags allowed")
 
-                if group != "tools" and isinstance(item.get("path", str) and "${{" in item["path"]):
+                if group != "tools" and isinstance(item.get("path"), str) and "${{" in item["path"]:
                     errors.append(f"{label}.path: templates are not supported")
 
     if errors:

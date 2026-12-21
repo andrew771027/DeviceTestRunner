@@ -35,7 +35,7 @@ from runner.variables import StaticVariableResolver
 
 
 class DeviceTestRunner:
-    VERSION = "1.7.6"
+    VERSION = "1.7.7"
 
     def __init__(
         self,
@@ -114,9 +114,6 @@ class DeviceTestRunner:
             ),
         )
 
-        # The dependency snapshot is fixed before the PREPARED persistence gate.
-        manifest["provenance"] = provenance_snapshot
-
         # Snapshot fully resolved settings before starting subprocesses.
         manifest = build_manifest(
             original_config=original_config,
@@ -125,6 +122,9 @@ class DeviceTestRunner:
             run_dir=run_dir,
             runner_version=self.VERSION,
         )
+
+        # The dependency snapshot is fixed before the PREPARED persistence gate.
+        manifest["provenance"] = provenance_snapshot
 
         save_manifest(manifest, run_dir)
 

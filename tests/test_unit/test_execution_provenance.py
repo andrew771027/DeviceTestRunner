@@ -118,7 +118,13 @@ def write_yaml(
 
 
 def spec(**kwargs):
-    return {"timeout_seconds": 3.0, "inputs": [], "repositories": [], "tools": [], **kwargs}
+    return {
+        "timeout_seconds": 3.0,
+        "inputs": [],
+        "repositories": [],
+        "tools": [],
+        **kwargs,
+    }
 
 
 def collected(specification, path):
@@ -204,7 +210,7 @@ def test_script_and_apk_content_changes_but_semantic_fingerprint_stays(tmp_path,
 
     apk = tmp_path / "app.apk"
 
-    script.wirte_bytes(b"#!/bin/sh\necho version_a\n")
+    script.write_bytes(b"#!/bin/sh\necho version_a\n")
 
     apk.write_bytes(b"apk_A")
 
@@ -236,11 +242,11 @@ def test_script_and_apk_content_changes_but_semantic_fingerprint_stays(tmp_path,
 
     a = run()
 
-    script.wirte_bytes(b"#!/bin/sh\necho version_b\n")
+    script.write_bytes(b"#!/bin/sh\necho version_b\n")
 
     b = run()
 
-    apk.write_butes(b"apk_B")
+    apk.write_bytes(b"apk_B")
 
     c = run()
 
@@ -248,7 +254,7 @@ def test_script_and_apk_content_changes_but_semantic_fingerprint_stays(tmp_path,
     assert a["semantic_fingerprint"] == b["semantic_fingerprint"] == c["semantic_fingerprint"]
     assert len({x["provenance"]["dependency_fingerprint"]["value"] for x in (a, b, c)}) == 3
     assert (
-        get_item(a["provenance"], "inputs", "secnario_script")["sha256"]
+        get_item(a["provenance"], "inputs", "scenario_script")["sha256"]
         == hashlib.sha256(b"#!/bin/sh\necho version_a\n").hexdigest()
     )
     assert a["provenance"]["complete"] is True
@@ -289,7 +295,7 @@ def test_git_commit_and_dirty_are_recorded(tmp_path):
     )
 
     subprocess.run(
-        ["git", "-C", str(repo), "add", "tracked.txt"],
+        ["git", "-C", str(repo), "commit", "-qm", "second"],
         check=True,
     )
 
@@ -305,7 +311,7 @@ def test_non_git_directory_is_not_applicable(tmp_path):
 
     folder.mkdir()
 
-    p = collected(spec(respositories=[{"id": "plain", "path": "plain"}]), tmp_path)
+    p = collected(spec(repositories=[{"id": "plain", "path": "plain"}]), tmp_path)
 
     assert get_item(p, "repositories", "plain")["status"] == "NOT_APPLICABLE"
     assert p["dependency_fingerprint"] is None
@@ -318,9 +324,20 @@ def test_tool_version_changes_and_stdout_is_sanitized(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
 
-    p = collected(spec(tools=[{"id": "odd", "executable": "oddtool"}]), tmp_path)
+    declaration = spec(tools=[{"id": "mock", "executable": "mocktool"}])
+    first = collected(declaration, tmp_path)
+    assert get_item(first, "tools", "mock")["version"] == "1.2.3"
+    assert "token-do-not-record" not in json.dumps(first)
+    assert "/tmp/private" not in json.dumps(first)
 
-    assert get_item(p, "tools", "odd")["reason"] == "VERSION_NOT_FOUND"
+    tool.write_text("#!/bin/sh\necho 'version 1.2.4'\n")
+    second = collected(declaration, tmp_path)
+    assert get_item(second, "tools", "mock")["version"] == "1.2.4"
+    assert first["dependency_fingerprint"]["value"] != second["dependency_fingerprint"]["value"]
+
+    tool.write_text("#!/bin/sh\necho 'never-store'\n")
+    p = collected(declaration, tmp_path)
+    assert get_item(p, "tools", "mock")["reason"] == "VERSION_NOT_FOUND"
     assert "never-store" not in json.dumps(p)
 
 
@@ -377,7 +394,8 @@ def test_fingerprint_and_snapshot_hash_unchanged_when_provenance_declared(tmp_pa
     legacy = ConfigLoader().load(str(write_yaml(tmp_path)))
 
     with_spec = replace(
-        legacy, provenance=spec(inputs=[{"id": "script", "kind": "script", "path": "test.sh"}])
+        legacy,
+        provenance=spec(inputs=[{"id": "script", "kind": "script", "path": "test.sh"}]),
     )
 
     m1 = build_manifest(
@@ -385,7 +403,7 @@ def test_fingerprint_and_snapshot_hash_unchanged_when_provenance_declared(tmp_pa
         resolved_config=legacy,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.6",
+        runner_version="1.7.7",
     )
 
     m2 = build_manifest(
@@ -396,7 +414,11 @@ def test_fingerprint_and_snapshot_hash_unchanged_when_provenance_declared(tmp_pa
         runner_version="1.7.7",
     )
 
-    for key in ("source_config_sha256", "resolved_config_sha256", "semantic_fingerprint"):
+    for key in (
+        "source_config_sha256",
+        "resolved_config_sha256",
+        "semantic_fingerprint",
+    ):
         assert m1[key] == m2[key]
 
 
@@ -408,7 +430,8 @@ def test_prepared_is_saved_after_provenance_and_before_scenario(tmp_path, monkey
     apk.write_bytes(b"apk v3")
 
     config = add_yaml_provenance(
-        write_yaml(tmp_path), spec(inputs=[{"id": "apk", "kind": "apk", "path": "app.apk"}])
+        write_yaml(tmp_path),
+        spec(inputs=[{"id": "apk", "kind": "apk", "path": "app.apk"}]),
     )
 
     runner = DeviceTestRunner(

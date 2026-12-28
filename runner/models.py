@@ -128,6 +128,9 @@ class RunnerConfig:
     variables: dict[str, str | int | float | bool] = field(default_factory=dict)
     provenance: dict[str, Any] | None = None
 
+    # v1.7.7 observational specification
+    secrets: dict[str, Any] | None = None 
+
 
 @dataclass(frozen=True)
 class ArtifactValidationResult:

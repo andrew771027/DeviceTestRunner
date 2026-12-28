@@ -92,7 +92,14 @@ def build_manifest(
 
     original.pop("provenance", None)
 
+    # Legacy snapshot hashes.
+    if not original.get("secrets"):
+        original.pop("secrets", None)
+
     resolved.pop("provenance", None)
+
+    if not resolved("secrets"):
+        resolved.pop("secrets", None)
 
     # Never persist the environment itself; only scrub known values.
     # Only values of referenced env variables are candidates for masking.

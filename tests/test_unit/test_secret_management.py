@@ -1,0 +1,518 @@
+import json
+import os
+import shlex
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import yaml
+
+from runner.cancellation import CancellationToken
+from runner.config import ConfigLoader
+from runner.fingerprint import semantic_fingerprint
+from runner.manifest import build_manifest
+from runner.secret_management import (ACTIVE_SECRETS, EnvironmentSecretProvider, Redactor, SecretResolutionError, resolve_secrets,)
+
+SECRET = "DEMO_DTR_176=8_Aa92Z_UNIQUE"
+
+def write_yaml(
+    tmp_path,
+    *,
+    command=None,
+    timeout="${{ vars.test_duration }}",
+    path="${{ run.dir }}/${{ vars.output_name }}",
+    variables=None,
+):
+
+    if variables is None:
+        variables = {
+            "repeat": 3,
+            "test_duration": 5,
+            "output_name": "power_result.csv",
+        }
+
+    if command is None:
+        script = (
+            "import csv,os,sys,pathlib;"
+            "p=pathlib.Path(os.environ['RUN_ARTIFACT_DIR'])/sys.argv[1];"
+            "f=p.open('w',newline='',encoding='utf-8');"
+            "w=csv.writer(f);w.writerow(['repeat']);"
+            "w.writerows([[i] for i in range(int(sys.argv[2]))]);f.close()"
+        )
+
+        command = (
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}"
+            " '${{ vars.output_name }}' '${{ vars.repeat }}'"
+        )
+
+    raw = {
+        "test_case": {
+            "id": "static_vars",
+            "name": "static_vars",
+            "description": "integration",
+        },
+        "device": {
+            "serial": "device_001",
+            "product": "pixel",
+            "build": "test",
+        },
+        "variables": variables,
+        "retry": {
+            "max_attempts": 1,
+            "delay_seconds": 0,
+            "retry_on": [],
+        },
+        "lifecycle": {
+            stage: {"steps": []}
+            for stage in (
+                "global_setup",
+                "setup",
+                "scenario",
+                "teardown",
+                "global_teardown",
+            )
+        },
+        "artifact": {
+            "output_dir": str(tmp_path / "runs"),
+            "validation": {
+                "rules": [
+                    {
+                        "name": "power_csv",
+                        "type": "csv_content",
+                        "path": path,
+                        "required": True,
+                        "required_columns": ["repeat"],
+                        "min_rows": 3,
+                    },
+                ],
+            },
+        },
+    }
+
+    raw["lifecycle"]["scenario"]["steps"] = [
+        {
+            "name": "write_csv",
+            "type": "command",
+            "command": command,
+            "timeout_second": timeout,
+        },
+    ]
+
+    file = tmp_path / "sample.yml"
+
+    file.write_text(
+        yaml.safe_dump(raw),
+        encoding="utf-8",
+    )
+
+    return file
+
+
+def configured(tmp_path, *, command, cleanup=None, declaration=None, artifact_rule=False):
+    p = write_yaml(tmp_path, command=command)
+
+    raw = yaml.safe_load(p.read_text())
+
+    raw["secrets"] = declaration if declaration is not None else {
+        "api_token": {
+            "provider": "env",
+            "key": "DTR_TEST_SOURCE",
+            "target_env": "APP_TOKEN",
+        }
+    }
+
+    if cleanup:
+        raw["lifecycle"]["global_teardown"]["steps"] = [
+            {
+                "name": "cleanup",
+                "type": "command",
+                "command": cleanup,
+                "timeout_second": 5,
+            }
+        ]
+    
+    if not artifact_rule:
+        raw["artifact"]["validation"]["rules"] = []
+    
+    p.write_text(yaml.safe_dump(raw))
+
+    return ConfigLoader().load(str(p))
+
+
+def script(tmp_path, *, mode="success"):
+    p = tmp_path / "emit_secret.py" 
+
+    p.write_text('''import os,sys,time,pathlib
+x=os.environ['APP_TOKEN']
+print('OUT:' + x,flush=True)
+print('ERR:' + x,file=sys.stderr,flush=True)
+if len(sys.argv)>1 and sys.argv[1] == 'artifact':
+    (pathlib.Path(os.environ['RUN_ARTIFACT_DIR'])/'external.txt').write_text(x)
+if len(sys.argv)>1 and sys.argv[1] == 'fail':
+    raise RuntimeError('diagnostic:' + x)
+if len(sys.argv)>1 and sys.argv[1] == 'sleep':
+    time.sleep(8)
+''')
+
+    return f'{shlex.quote(sys.executable)} {shlex.quote(str(p))} {mode}'
+
+
+def managed_texts(result):
+    folder=Path(result.artifact_dir)
+
+    return [(p.name, p.read_text()) for p in folder.rglob('*') if p.is_file() and p.suffix in ('.json', '.log')]
+
+
+def test_normal_run_injects_value_and_redacts_every_managed_output(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command=script(tmp_path))
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    runner.show_console = True
+
+    result = runner.run(config)
+
+    assert result.passed
+    assert '[REDACTED]' in result.step_results[0].attempt_results[0].stdout
+    assert '[REDACTED]' in result.step_results[0].attempt_results[0].stderr
+    assert SECRET not in repr(result)
+    assert SECRET not in capsys.readouterr().out
+
+    for name, content in managed_texts(result):
+        assert SECRET not in content, name
+    
+    manifest = json.loads((Path(result.artifact_dir) / "execution_manifest.json").read_text())
+
+    assert manifest["secret_management"]["declarations"] == [
+        {
+            "id": "api_token",
+            "status": "INJECTED",
+            "target_env": "APP_TOKEN",
+        }
+    ]
+
+    assert manifest["status"] == "COMPLETED"
+    assert "DTR_TEST_SOURCE" not in json.dumps(manifest["secret_management"])
+    assert os.getenv("APP_TOKEN") is None
+    assert ACTIVE_SECRETS.get() is None
+
+def test_failing_command_execption_diagnostics_are_redacted(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command=script(tmp_path, mode=fail))
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    result = runner.run(config)
+
+    for _, content in managed_texts(result):
+        assert SECRET not in content
+
+    assert '[REDACTED]' in result.step_results[0].attempt_results[0].stderr
+
+
+def test_cancellation_runs_cleanup_and_redacts(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    main=script(tmp_path, mode="sleep")
+
+    marker = tmp_path / "cleanup.done"
+
+    cleanup=f'{shlex.quote(sys.executable)} -c {shlex.quote("from pathlib import Path;Path(" + repr(str(marker)) + ").write_text(\"ok\")")}'
+
+    config = configured(tmp_path, command=main, cleanup=cleanup)
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    token = CancellationToken()
+
+    timer = threading.Timer(0.35, token.cancel)
+
+    timer.start()
+
+    try:
+
+        result = runner.run(config, cancellation_token=token)
+
+    finally:
+
+        timer.join()
+
+    assert result.summary.status != "PASSED"
+    assert marker.read_text() == "ok"
+    
+    for _, content in managed_texts(result):
+        assert SECRET not in content
+    
+
+def test_prepared_failure_does_not_leak_scope(tmp_path, monkeypatch):
+    monkeypatch.delenv("DTR_TEST_SOURCE", raising=False)
+
+    config = configured(tmp_path, command=script(tmp_path))
+
+    from runner import runner as module
+
+    def fail(*_a, **_k):
+        raise OSError("simulated write error")
+    
+    monkeypatch.setattr(module, "save_manifest", fail)
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    with pytest.raises(OSError, match="simulated write error"):
+        runner.run(config)
+    
+    assert ACTIVE_SECRETS.get() is None
+    assert not list((tmp_path/"runs").rglob("*.stdout.log"))
+
+
+def test_missing_secret_fails_before_any_directory_or_provenance(tmp_path, monkeypatch):
+    monkeypatch.delenv("DTR_TEST_SOURCE", raising=False)
+
+    config = configured(tmp_path, command="echo safe")
+
+    with pytest.raises(SecretResolutionError, match="api_token") as captured:
+
+
+def test_external_artifact_is_not_scanned(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command=script(tmp_path, mode="artifact"))
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    assert Path(result.artifact_dir, 'external.txt').read_text() == SECRET
+
+    manifest = json.loads((Path(result.artifact_dir)/ "execution_manifest.json").read_text())
+
+    assert manifest["secret_management"]["external_artifacts"] == "not_scanned"
+
+def test_secret_value_change_does_not_change_fingerprints(tmp_path, monkeypatch):
+    config = configured(tmp_path, command=script(tmp_path))
+
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    a = runner.run(config)
+
+    monkeypatch.setenv("DTR_TEST_SOURCE", 'DEMO_DTR_178_DIFFERENT')
+
+    b = runner.run(config)
+
+    def man(r):
+        return json.loads((Path(artifact_dir)/'execution_manifest.json').read_text())
+    
+    x, y = man(a), man(b)
+
+    assert x['semantic_fingerprint'] == y['semantic_fingerprint']
+    assert x['source_config_sha256'] == y['source_config_sha256']
+    assert x['resolved_config_sha256'] == y['resolved_config_sha256']
+    assert SECRET not in json.dumps(x)
+    assert "DEMO_DTR_178_DIFFERENT" not in json.dumps(y)
+
+def test_secret_declaration_changes_fingerprint(tmp_path):
+    base = configured(tmp_path, command="echo safe")
+
+    altered = replace(base, secrets={
+        "api_token": {
+            "provider": "env",
+            "key": "DTR_OTHER",
+            "target_env": "APP_TOKEN",
+        }
+    })
+
+    assert semantic_fingerprint(base, base, {}) != semantic_fingerprint(altered, altered, {})
+
+def test_environment_secret_template_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command="echo ${{ env.DTR_TEST_SOURCE }}")
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    with pytest.raises(SecretResolutionError, match='forbidden'):
+        
+        runner.run(config)
+
+
+def test_direct_secret_expression_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command="echo ${{ secrets.api_token }}")
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    with pytest.raises(SecretResolutionError, match='forbidden'):
+        
+        runner.run(config)
+
+
+def test_source_key_removed_from_child_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    command = f'{shlex.quote(sys.executable)} -c {shlex.quote("import os;assert os.getenv(\"DTR_TEST_SOURCE\") is None; assert os.getenv(\"APP_TOKEN\")")}'
+
+    config = configured(tmp_path, command=command)
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    result = runner.run(config)
+
+    assert result.passed
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "",
+        "bad\nvalue",
+        "bad\nvalue",
+    ]
+)
+def test_invalid_secret_never_written(tmp_path, monkeypatch, secret):
+    monkeypatch.setenv("DTR_TEST_SOURCE", secret),
+
+    config = configured(tmp_path, command="echo must-not-run")
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    with pytest.raises(SecretResolutionError):
+        
+        runner.run(config)
+    
+    assert not list((tmp_path / "runs").rglog("*"))
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {
+            "a": {"provider": "env", "key": "NOT_VALID", "target_env": "APP_TOKEN"}
+        },
+        {
+            "a": {"provider": "env", "key": "X", "target_env": "RUN_ARTIFACT_DIR"}
+        },
+        {
+            "a": {"provider": "valut", "key": "X", "target_env": "APP_TOKEN"}
+        },
+        {
+            "a": {"provider": "env": "key": "X", "target_env": "APP_TOKEN", "value": "oops"}
+        },
+    ]
+)
+def test_unsafe_secret_schema_is_rejected(tmp_path, bad):
+    p = write_yaml(tmp_path
+    
+    raw = yaml.safe_load(p.read_text()))
+
+    raw["secrets"] = bad
+
+    p.write_text(yaml.safe_dump(raw))
+
+    with pytest.raises(SecretResolutionError):
+        ConfigLoader().load(str(p))

@@ -50,10 +50,10 @@ def canonical_config(
 
     result = asdict(normalized)
     result.pop("provenance", None)
-    
-    if not result.get("serects"):
+
+    if not result.get("secrets"):
         result.pop("secrets", None)
-    
+
     return result
 
 

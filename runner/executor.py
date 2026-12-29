@@ -186,6 +186,7 @@ class SubprocessExecutor:
             self._join_reader_thread(stdout_thread)
 
             self._join_reader_thread(stderr_thread)
+            log_writer.flush_pending()
 
             duration_seconds = time.perf_counter() - start_time
 
@@ -244,6 +245,7 @@ class SubprocessExecutor:
             self._join_reader_thread(stdout_thread)
 
             self._join_reader_thread(stderr_thread)
+            log_writer.flush_pending()
 
             return StepAttemptResult(
                 attempt=attempt,

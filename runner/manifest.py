@@ -98,7 +98,7 @@ def build_manifest(
 
     resolved.pop("provenance", None)
 
-    if not resolved("secrets"):
+    if not resolved.get("secrets"):
         resolved.pop("secrets", None)
 
     # Never persist the environment itself; only scrub known values.

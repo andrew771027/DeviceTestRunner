@@ -3,22 +3,33 @@ import os
 import shlex
 import sys
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
+from runner.artifact import ArtifactManager
+from runner.artifact_validator import ArtifactValidator
 from runner.cancellation import CancellationToken
 from runner.config import ConfigLoader
+from runner.executor import SubprocessExecutor
+from runner.failure import FailureClassifier
 from runner.fingerprint import semantic_fingerprint
-from runner.manifest import build_manifest
-from runner.secret_management import (ACTIVE_SECRETS, EnvironmentSecretProvider, Redactor, SecretResolutionError, resolve_secrets,)
+from runner.process import ProcessTerminator
+from runner.reporter import JsonReporter
+from runner.runner import DeviceTestRunner
+from runner.secret_management import (
+    ACTIVE_SECRETS,
+    Redactor,
+    SecretResolutionError,
+    resolve_secrets,
+)
 
 SECRET = "DEMO_DTR_176=8_Aa92Z_UNIQUE"
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+
 
 def write_yaml(
     tmp_path,
@@ -118,13 +129,17 @@ def configured(tmp_path, *, command, cleanup=None, declaration=None, artifact_ru
 
     raw = yaml.safe_load(p.read_text())
 
-    raw["secrets"] = declaration if declaration is not None else {
-        "api_token": {
-            "provider": "env",
-            "key": "DTR_TEST_SOURCE",
-            "target_env": "APP_TOKEN",
+    raw["secrets"] = (
+        declaration
+        if declaration is not None
+        else {
+            "api_token": {
+                "provider": "env",
+                "key": "DTR_TEST_SOURCE",
+                "target_env": "APP_TOKEN",
+            }
         }
-    }
+    )
 
     if cleanup:
         raw["lifecycle"]["global_teardown"]["steps"] = [
@@ -135,19 +150,20 @@ def configured(tmp_path, *, command, cleanup=None, declaration=None, artifact_ru
                 "timeout_second": 5,
             }
         ]
-    
+
     if not artifact_rule:
         raw["artifact"]["validation"]["rules"] = []
-    
+
     p.write_text(yaml.safe_dump(raw))
 
     return ConfigLoader().load(str(p))
 
 
 def script(tmp_path, *, mode="success"):
-    p = tmp_path / "emit_secret.py" 
+    p = tmp_path / "emit_secret.py"
 
-    p.write_text('''import os,sys,time,pathlib
+    p.write_text(
+        """import os,sys,time,pathlib
 x=os.environ['APP_TOKEN']
 print('OUT:' + x,flush=True)
 print('ERR:' + x,file=sys.stderr,flush=True)
@@ -157,15 +173,20 @@ if len(sys.argv)>1 and sys.argv[1] == 'fail':
     raise RuntimeError('diagnostic:' + x)
 if len(sys.argv)>1 and sys.argv[1] == 'sleep':
     time.sleep(8)
-''')
+"""
+    )
 
-    return f'{shlex.quote(sys.executable)} {shlex.quote(str(p))} {mode}'
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(p))} {mode}"
 
 
 def managed_texts(result):
-    folder=Path(result.artifact_dir)
+    folder = Path(result.artifact_dir)
 
-    return [(p.name, p.read_text()) for p in folder.rglob('*') if p.is_file() and p.suffix in ('.json', '.log')]
+    return [
+        (p.name, p.read_text())
+        for p in folder.rglob("*")
+        if p.is_file() and p.suffix in (".json", ".log")
+    ]
 
 
 def test_normal_run_injects_value_and_redacts_every_managed_output(tmp_path, monkeypatch, capsys):
@@ -190,14 +211,14 @@ def test_normal_run_injects_value_and_redacts_every_managed_output(tmp_path, mon
     result = runner.run(config)
 
     assert result.passed
-    assert '[REDACTED]' in result.step_results[0].attempt_results[0].stdout
-    assert '[REDACTED]' in result.step_results[0].attempt_results[0].stderr
+    assert "[REDACTED]" in result.step_results[0].attempt_results[0].stdout
+    assert "[REDACTED]" in result.step_results[0].attempt_results[0].stderr
     assert SECRET not in repr(result)
     assert SECRET not in capsys.readouterr().out
 
     for name, content in managed_texts(result):
         assert SECRET not in content, name
-    
+
     manifest = json.loads((Path(result.artifact_dir) / "execution_manifest.json").read_text())
 
     assert manifest["secret_management"]["declarations"] == [
@@ -213,10 +234,11 @@ def test_normal_run_injects_value_and_redacts_every_managed_output(tmp_path, mon
     assert os.getenv("APP_TOKEN") is None
     assert ACTIVE_SECRETS.get() is None
 
+
 def test_failing_command_execption_diagnostics_are_redacted(tmp_path, monkeypatch):
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
-    config = configured(tmp_path, command=script(tmp_path, mode=fail))
+    config = configured(tmp_path, command=script(tmp_path, mode="fail"))
 
     runner = DeviceTestRunner(
         executor=SubprocessExecutor(
@@ -235,17 +257,18 @@ def test_failing_command_execption_diagnostics_are_redacted(tmp_path, monkeypatc
     for _, content in managed_texts(result):
         assert SECRET not in content
 
-    assert '[REDACTED]' in result.step_results[0].attempt_results[0].stderr
+    assert "[REDACTED]" in result.step_results[0].attempt_results[0].stderr
 
 
 def test_cancellation_runs_cleanup_and_redacts(tmp_path, monkeypatch):
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
-    main=script(tmp_path, mode="sleep")
+    main = script(tmp_path, mode="sleep")
 
     marker = tmp_path / "cleanup.done"
 
-    cleanup=f'{shlex.quote(sys.executable)} -c {shlex.quote("from pathlib import Path;Path(" + repr(str(marker)) + ").write_text(\"ok\")")}'
+    cleanup_code = "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('ok')"
+    cleanup = shlex.join([sys.executable, "-c", cleanup_code, str(marker)])
 
     config = configured(tmp_path, command=main, cleanup=cleanup)
 
@@ -277,13 +300,13 @@ def test_cancellation_runs_cleanup_and_redacts(tmp_path, monkeypatch):
 
     assert result.summary.status != "PASSED"
     assert marker.read_text() == "ok"
-    
+
     for _, content in managed_texts(result):
         assert SECRET not in content
-    
+
 
 def test_prepared_failure_does_not_leak_scope(tmp_path, monkeypatch):
-    monkeypatch.delenv("DTR_TEST_SOURCE", raising=False)
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command=script(tmp_path))
 
@@ -291,7 +314,7 @@ def test_prepared_failure_does_not_leak_scope(tmp_path, monkeypatch):
 
     def fail(*_a, **_k):
         raise OSError("simulated write error")
-    
+
     monkeypatch.setattr(module, "save_manifest", fail)
 
     runner = DeviceTestRunner(
@@ -308,9 +331,9 @@ def test_prepared_failure_does_not_leak_scope(tmp_path, monkeypatch):
 
     with pytest.raises(OSError, match="simulated write error"):
         runner.run(config)
-    
+
     assert ACTIVE_SECRETS.get() is None
-    assert not list((tmp_path/"runs").rglob("*.stdout.log"))
+    assert not list((tmp_path / "runs").rglob("*.stdout.log"))
 
 
 def test_missing_secret_fails_before_any_directory_or_provenance(tmp_path, monkeypatch):
@@ -318,7 +341,22 @@ def test_missing_secret_fails_before_any_directory_or_provenance(tmp_path, monke
 
     config = configured(tmp_path, command="echo safe")
 
-    with pytest.raises(SecretResolutionError, match="api_token") as captured:
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    with pytest.raises(SecretResolutionError, match="api_token"):
+        runner.run(config)
+
+    assert not list((tmp_path / "runs").rglob("*"))
 
 
 def test_external_artifact_is_not_scanned(tmp_path, monkeypatch):
@@ -338,11 +376,14 @@ def test_external_artifact_is_not_scanned(tmp_path, monkeypatch):
         reporter=JsonReporter(),
     )
 
-    assert Path(result.artifact_dir, 'external.txt').read_text() == SECRET
+    result = runner.run(config)
 
-    manifest = json.loads((Path(result.artifact_dir)/ "execution_manifest.json").read_text())
+    assert Path(result.artifact_dir, "external.txt").read_text() == SECRET
+
+    manifest = json.loads((Path(result.artifact_dir) / "execution_manifest.json").read_text())
 
     assert manifest["secret_management"]["external_artifacts"] == "not_scanned"
+
 
 def test_secret_value_change_does_not_change_fingerprints(tmp_path, monkeypatch):
     config = configured(tmp_path, command=script(tmp_path))
@@ -363,33 +404,38 @@ def test_secret_value_change_does_not_change_fingerprints(tmp_path, monkeypatch)
 
     a = runner.run(config)
 
-    monkeypatch.setenv("DTR_TEST_SOURCE", 'DEMO_DTR_178_DIFFERENT')
+    monkeypatch.setenv("DTR_TEST_SOURCE", "DEMO_DTR_178_DIFFERENT")
 
     b = runner.run(config)
 
     def man(r):
-        return json.loads((Path(artifact_dir)/'execution_manifest.json').read_text())
-    
+        return json.loads((Path(r.artifact_dir) / "execution_manifest.json").read_text())
+
     x, y = man(a), man(b)
 
-    assert x['semantic_fingerprint'] == y['semantic_fingerprint']
-    assert x['source_config_sha256'] == y['source_config_sha256']
-    assert x['resolved_config_sha256'] == y['resolved_config_sha256']
+    assert x["semantic_fingerprint"] == y["semantic_fingerprint"]
+    assert x["source_config_sha256"] == y["source_config_sha256"]
+    assert x["resolved_config_sha256"] == y["resolved_config_sha256"]
     assert SECRET not in json.dumps(x)
     assert "DEMO_DTR_178_DIFFERENT" not in json.dumps(y)
+
 
 def test_secret_declaration_changes_fingerprint(tmp_path):
     base = configured(tmp_path, command="echo safe")
 
-    altered = replace(base, secrets={
-        "api_token": {
-            "provider": "env",
-            "key": "DTR_OTHER",
-            "target_env": "APP_TOKEN",
-        }
-    })
+    altered = replace(
+        base,
+        secrets={
+            "api_token": {
+                "provider": "env",
+                "key": "DTR_OTHER",
+                "target_env": "APP_TOKEN",
+            }
+        },
+    )
 
     assert semantic_fingerprint(base, base, {}) != semantic_fingerprint(altered, altered, {})
+
 
 def test_environment_secret_template_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
@@ -408,8 +454,8 @@ def test_environment_secret_template_is_rejected(tmp_path, monkeypatch):
         reporter=JsonReporter(),
     )
 
-    with pytest.raises(SecretResolutionError, match='forbidden'):
-        
+    with pytest.raises(SecretResolutionError, match="forbidden"):
+
         runner.run(config)
 
 
@@ -430,15 +476,18 @@ def test_direct_secret_expression_is_rejected(tmp_path, monkeypatch):
         reporter=JsonReporter(),
     )
 
-    with pytest.raises(SecretResolutionError, match='forbidden'):
-        
+    with pytest.raises(SecretResolutionError, match="forbidden"):
+
         runner.run(config)
 
 
 def test_source_key_removed_from_child_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
-    command = f'{shlex.quote(sys.executable)} -c {shlex.quote("import os;assert os.getenv(\"DTR_TEST_SOURCE\") is None; assert os.getenv(\"APP_TOKEN\")")}'
+    check_env = (
+        "import os; assert os.getenv('DTR_TEST_SOURCE') is None; " "assert os.getenv('APP_TOKEN')"
+    )
+    command = shlex.join([sys.executable, "-c", check_env])
 
     config = configured(tmp_path, command=command)
 
@@ -465,7 +514,7 @@ def test_source_key_removed_from_child_environment(tmp_path, monkeypatch):
         "",
         "bad\nvalue",
         "bad\nvalue",
-    ]
+    ],
 )
 def test_invalid_secret_never_written(tmp_path, monkeypatch, secret):
     monkeypatch.setenv("DTR_TEST_SOURCE", secret),
@@ -485,32 +534,32 @@ def test_invalid_secret_never_written(tmp_path, monkeypatch, secret):
     )
 
     with pytest.raises(SecretResolutionError):
-        
+
         runner.run(config)
-    
-    assert not list((tmp_path / "runs").rglog("*"))
+
+    assert not list((tmp_path / "runs").rglob("*"))
+
 
 @pytest.mark.parametrize(
     "bad",
     [
+        {"a": {"provider": "env", "key": "NOT-VALID", "target_env": "APP_TOKEN"}},
+        {"a": {"provider": "env", "key": "X", "target_env": "RUN_ARTIFACT_DIR"}},
+        {"a": {"provider": "valut", "key": "X", "target_env": "APP_TOKEN"}},
         {
-            "a": {"provider": "env", "key": "NOT_VALID", "target_env": "APP_TOKEN"}
+            "a": {
+                "provider": "env",
+                "key": "X",
+                "target_env": "APP_TOKEN",
+                "value": "oops",
+            }
         },
-        {
-            "a": {"provider": "env", "key": "X", "target_env": "RUN_ARTIFACT_DIR"}
-        },
-        {
-            "a": {"provider": "valut", "key": "X", "target_env": "APP_TOKEN"}
-        },
-        {
-            "a": {"provider": "env": "key": "X", "target_env": "APP_TOKEN", "value": "oops"}
-        },
-    ]
+    ],
 )
 def test_unsafe_secret_schema_is_rejected(tmp_path, bad):
-    p = write_yaml(tmp_path
-    
-    raw = yaml.safe_load(p.read_text()))
+    p = write_yaml(tmp_path)
+
+    raw = yaml.safe_load(p.read_text())
 
     raw["secrets"] = bad
 
@@ -518,14 +567,17 @@ def test_unsafe_secret_schema_is_rejected(tmp_path, bad):
 
     with pytest.raises(SecretResolutionError):
         ConfigLoader().load(str(p))
-    
+
 
 def test_provider_protocol_allows_future_adapter(tmp_path):
     class Provider:
         def get(self, key):
-            return "FORM_FAKE_PROVIDER" if key == "SOURCE" else None
-    
-    lease = resolve_secrets({"s": {"provider": "env", "key": "SOURCE", "target_env": "APP_SECRET"}}, {"ENV": Provider()})
+            return "FROM_FAKE_PROVIDER" if key == "SOURCE" else None
+
+    lease = resolve_secrets(
+        {"s": {"provider": "env", "key": "SOURCE", "target_env": "APP_SECRET"}},
+        {"env": Provider()},
+    )
 
     assert lease.child_environment["APP_SECRET"] == "FROM_FAKE_PROVIDER"
 
@@ -537,9 +589,16 @@ def test_stream_redactor_split_and_overlap(tmp_path):
 
     stream = r.stream()
 
-    captured = "".join([stream.feed('prefix abc'), stream.feed('123'), stream.feed('xyz suffix'), stream.finish()])
+    captured = "".join(
+        [
+            stream.feed("prefix abc"),
+            stream.feed("123"),
+            stream.feed("xyz suffix"),
+            stream.finish(),
+        ]
+    )
 
-    assert captured == 'prefix [REDACTER] suffix'
+    assert captured == "prefix [REDACTED] suffix"
 
     assert "abc" not in captured and "xyz" not in captured
 
@@ -551,15 +610,15 @@ def test_stream_redactor_keeps_distinct_values_and_repeats():
 
     captured = stream.feed("AAAxxxx BBBxxxx AAAxxxx") + stream.finish()
 
-    assert captured == '[REDACTED] [REDACTED] [REDACTED]'
+    assert captured == "[REDACTED] [REDACTED] [REDACTED]"
 
 
-def test_literial_secret_not_allowed_in_variables_or_snapshots(tmp_path, monkeypatch):
+def test_literal_secret_not_allowed_in_variables_or_snapshots(tmp_path, monkeypatch):
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command="echo safe")
 
-    config = replace(config, variables={**config.variables, "oops":SECRET})
+    config = replace(config, variables={**config.variables, "oops": SECRET})
 
     runner = DeviceTestRunner(
         executor=SubprocessExecutor(
@@ -573,7 +632,7 @@ def test_literial_secret_not_allowed_in_variables_or_snapshots(tmp_path, monkeyp
         reporter=JsonReporter(),
     )
 
-    with pytest.raises(SecretResolutionError, match="literial"):
+    with pytest.raises(SecretResolutionError, match="literal"):
 
         runner.run(config)
 
@@ -597,16 +656,12 @@ def test_arbitrary_execution_failure_message_is_sanitized(tmp_path, monkeypatch)
 
     def fail(**_):
         raise RuntimeError("fault:" + SECRET)
-    
-    with pytest.raises(BaseExceptionGroup) as captured:
-        
+
+    monkeypatch.setattr(runner.executor, "execute", fail)
+    with pytest.raises(RuntimeError) as captured:
         runner.run(config)
-    
-    messages = [str(e) for e in captured.value.exceptions]
 
-    assert all(SECRET not in msg for msg in messages)
-
-    assert any('[REDACTED]' in msg for msg in messages)
+    assert str(captured.value) == "fault:[REDACTED]"
 
 
 def test_provenance_accidental_secret_disables_dependency_fingerprint(tmp_path, monkeypatch):
@@ -615,11 +670,23 @@ def test_provenance_accidental_secret_disables_dependency_fingerprint(tmp_path, 
     from runner import runner as module
 
     def accidental(*_a, **_k):
-        return {"status": "COLLECTED", "complete": True,
-                "tools": {"item": [{"id": "mock", "version": SECRET,},]}, 
-                "dependency_fingerprint": {"algorithm": "sha256", "value": "a"*64,},
-                }
-    
+        return {
+            "status": "COLLECTED",
+            "complete": True,
+            "tools": {
+                "item": [
+                    {
+                        "id": "mock",
+                        "version": SECRET,
+                    },
+                ]
+            },
+            "dependency_fingerprint": {
+                "algorithm": "sha256",
+                "value": "a" * 64,
+            },
+        }
+
     monkeypatch.setattr(module, "collect_provenance", accidental)
 
     config = configured(tmp_path, command="echo safe")
@@ -638,12 +705,10 @@ def test_provenance_accidental_secret_disables_dependency_fingerprint(tmp_path, 
 
     result = runner.run(config)
 
-    data = json.loads((Path(result.artifact_dir)/"execution_manifest.json").read_text())
+    data = json.loads((Path(result.artifact_dir) / "execution_manifest.json").read_text())
 
     assert SECRET not in json.dumps(data)
 
     assert data["provenance"]["dependency_fingerprint"] is None
-    
-    assert data["provenance"]["status"] == "PARTIAL"
 
-    
+    assert data["provenance"]["status"] == "PARTIAL"

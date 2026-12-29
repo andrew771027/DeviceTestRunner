@@ -11,7 +11,11 @@ from runner.cleanup import CleanupScope
 from runner.executor import SubprocessExecutor
 from runner.failure import FailureClassifier
 from runner.finalization import raise_failures
-from runner.manifest import (build_manifest, save_manifest, _canonical,)
+from runner.manifest import (
+    _canonical,
+    build_manifest,
+    save_manifest,
+)
 from runner.models import (
     ArtifactValidationResult,
     ArtifactValidationRule,
@@ -31,8 +35,15 @@ from runner.reporter import JsonReporter
 from runner.retry import RetryPolicy
 from runner.run_status import calculate_run_status
 from runner.run_timeout import RunTimeoutWatchdog
+from runner.secret_management import (
+    ACTIVE_SECRETS,
+    SecretProvider,
+    assert_secret_source_not_interpolated,
+    assert_secret_values_absent,
+    resolve_secrets,
+    sanitize_errors,
+)
 from runner.variables import StaticVariableResolver
-from runner.secret_management import (ACTIVE_SECRETS, resolve_secrets, assert_secret_source_not_interpolated, assert_secret_values_absent, sanitize_errors, SecretProvider,)
 
 
 class DeviceTestRunner:
@@ -46,7 +57,7 @@ class DeviceTestRunner:
         failure_classifier: FailureClassifier,
         reporter: JsonReporter,
         show_console_output: bool = True,
-        secret_providers: dict[str, SecretProvider] | None = None
+        secret_providers: dict[str, SecretProvider] | None = None,
     ):
         self.executor = executor
         self.artifact_manager = artifact_manager
@@ -55,7 +66,7 @@ class DeviceTestRunner:
         self.reporter = reporter
 
         self.show_console_output = show_console_output
-        self.serect_providers = secret_providers
+        self.secret_providers = secret_providers
 
     def run(
         self,
@@ -65,7 +76,7 @@ class DeviceTestRunner:
 
         # Fail closed, without artifacts, subprocesses or provenance on missing secret.
         assert_secret_source_not_interpolated(config, config.secrets)
-        
+
         lease = resolve_secrets(config.secrets, self.secret_providers)
 
         assert_secret_values_absent(config, lease)
@@ -75,7 +86,7 @@ class DeviceTestRunner:
         try:
 
             return self._run_with_secret_context(config, cancellation_token)
-        
+
         finally:
 
             ACTIVE_SECRETS.reset(token)
@@ -329,6 +340,7 @@ class DeviceTestRunner:
         except BaseException as exc:
             errors.append(("manifest_failure", exc))
 
+        sanitize_errors(errors, lease)
         raise_failures(errors)
 
     def _run_stage(

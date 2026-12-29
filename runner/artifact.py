@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, TextIO
 
 from runner.models import ArtifactValidationRule
-from runner.serect_management import ACTIVE_SECRETS
+from runner.secret_management import ACTIVE_SECRETS
 
 
 class StepLogWriter:
@@ -25,7 +25,7 @@ class StepLogWriter:
         self.stdout_path = stdout_path
         self.stderr_path = stderr_path
         self.show_console = show_console
-        
+
         lease = ACTIVE_SECRETS.get()
         self._stdout_redaction = lease.redactor.stream() if lease else None
         self._stderr_redaction = lease.redactor.stream() if lease else None
@@ -59,22 +59,36 @@ class StepLogWriter:
 
     def write_stdout(self, line: str) -> None:
         self._require_open()
-        self._stdout_lines.append(line)
-
-        assert self._stdout_file is not None
-
-        self._stdout_file.write(line)
-        self._stdout_file.flush()
-
-        if self.show_console:
-            self._print_console(
-                stream_name="stdout",
-                text=line,
-                output_stream=sys.stdout,
-            )
+        if self._stdout_redaction:
+            line = self._stdout_redaction.feed(line)
+        self._write_stdout_safe(line)
 
     def write_stderr(self, line: str) -> None:
         self._require_open()
+        if self._stderr_redaction:
+            line = self._stderr_redaction.feed(line)
+        self._write_stderr_safe(line)
+
+    def _write_stdout_safe(self, line: str) -> None:
+        if not line:
+            return
+        self._stdout_lines.append(line)
+
+        assert self._stdout_file is not None
+
+        self._stdout_file.write(line)
+        self._stdout_file.flush()
+
+        if self.show_console:
+            self._print_console(
+                stream_name="stdout",
+                text=line,
+                output_stream=sys.stdout,
+            )
+
+    def _write_stderr_safe(self, line: str) -> None:
+        if not line:
+            return
         self._stderr_lines.append(line)
 
         assert self._stderr_file is not None
@@ -84,38 +98,6 @@ class StepLogWriter:
 
         if self.show_console:
             self._print_console(
-                stream_name="stderr",
-                text=line,
-                output_stream=sys.stderr,
-            )
-
-    def _write_stderr_safe(self, line: str) -> None:
-        self._require_open()
-        self._stdout_lines.append(line)
-
-        assert self._stdout_file is not None
-
-        self._stdout_file.write(line)
-        self._stdout_file.flush()
-
-        if self.show_console:
-            self._print_confole(
-                stream_name="stdout",
-                text=line,
-                output_stream=sys.stdout,
-            )
-    
-    def _write_stderr_safe(self, line: str) -> None:
-        self._require_open()
-        self._stderr_lines.append(line)
-
-        assert self._stderr_file is not None
-
-        self._stderr_file.write(line)
-        self._stderr_file.flush()
-
-        if self.show_console:
-            self._print_confole(
                 stream_name="stderr",
                 text=line,
                 output_stream=sys.stderr,

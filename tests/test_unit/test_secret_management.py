@@ -18,6 +18,8 @@ from runner.secret_management import (ACTIVE_SECRETS, EnvironmentSecretProvider,
 
 SECRET = "DEMO_DTR_176=8_Aa92Z_UNIQUE"
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+
 def write_yaml(
     tmp_path,
     *,
@@ -516,3 +518,132 @@ def test_unsafe_secret_schema_is_rejected(tmp_path, bad):
 
     with pytest.raises(SecretResolutionError):
         ConfigLoader().load(str(p))
+    
+
+def test_provider_protocol_allows_future_adapter(tmp_path):
+    class Provider:
+        def get(self, key):
+            return "FORM_FAKE_PROVIDER" if key == "SOURCE" else None
+    
+    lease = resolve_secrets({"s": {"provider": "env", "key": "SOURCE", "target_env": "APP_SECRET"}}, {"ENV": Provider()})
+
+    assert lease.child_environment["APP_SECRET"] == "FROM_FAKE_PROVIDER"
+
+    assert "FROM_FAKE_PROVIDER" not in repr(lease)
+
+
+def test_stream_redactor_split_and_overlap(tmp_path):
+    r = Redactor({"a": "abc123", "b": "123xyz"})
+
+    stream = r.stream()
+
+    captured = "".join([stream.feed('prefix abc'), stream.feed('123'), stream.feed('xyz suffix'), stream.finish()])
+
+    assert captured == 'prefix [REDACTER] suffix'
+
+    assert "abc" not in captured and "xyz" not in captured
+
+
+def test_stream_redactor_keeps_distinct_values_and_repeats():
+    r = Redactor({"a": "AAAxxxx", "b": "BBBxxxx"})
+
+    stream = r.stream()
+
+    captured = stream.feed("AAAxxxx BBBxxxx AAAxxxx") + stream.finish()
+
+    assert captured == '[REDACTED] [REDACTED] [REDACTED]'
+
+
+def test_literial_secret_not_allowed_in_variables_or_snapshots(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command="echo safe")
+
+    config = replace(config, variables={**config.variables, "oops":SECRET})
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    with pytest.raises(SecretResolutionError, match="literial"):
+
+        runner.run(config)
+
+
+def test_arbitrary_execution_failure_message_is_sanitized(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    config = configured(tmp_path, command="echo safe")
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    def fail(**_):
+        raise RuntimeError("fault:" + SECRET)
+    
+    with pytest.raises(BaseExceptionGroup) as captured:
+        
+        runner.run(config)
+    
+    messages = [str(e) for e in captured.value.exceptions]
+
+    assert all(SECRET not in msg for msg in messages)
+
+    assert any('[REDACTED]' in msg for msg in messages)
+
+
+def test_provenance_accidental_secret_disables_dependency_fingerprint(tmp_path, monkeypatch):
+    monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
+
+    from runner import runner as module
+
+    def accidental(*_a, **_k):
+        return {"status": "COLLECTED", "complete": True,
+                "tools": {"item": [{"id": "mock", "version": SECRET,},]}, 
+                "dependency_fingerprint": {"algorithm": "sha256", "value": "a"*64,},
+                }
+    
+    monkeypatch.setattr(module, "collect_provenance", accidental)
+
+    config = configured(tmp_path, command="echo safe")
+
+    runner = DeviceTestRunner(
+        executor=SubprocessExecutor(
+            project_directory=PROJECT_ROOT,
+            failure_classifier=FailureClassifier(),
+            process_terminator=ProcessTerminator(),
+        ),
+        artifact_manager=ArtifactManager(output_dir=config.artifact.output_dir),
+        artifact_validator=ArtifactValidator(),
+        failure_classifier=FailureClassifier(),
+        reporter=JsonReporter(),
+    )
+
+    result = runner.run(config)
+
+    data = json.loads((Path(result.artifact_dir)/"execution_manifest.json").read_text())
+
+    assert SECRET not in json.dumps(data)
+
+    assert data["provenance"]["dependency_fingerprint"] is None
+    
+    assert data["provenance"]["status"] == "PARTIAL"
+
+    

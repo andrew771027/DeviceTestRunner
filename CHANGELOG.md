@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.7.8]
+
+### Added
+
+- Declare environment secrets with `secrets`. The lifecycle executor removes source keys and sets target keys for each command. Missing or invalid values stop the run before dependency collection.
+- Mask exact values across chunks within each captured stream. The manifest records injection metadata even at PREPARED. External artifacts remain unscanned.
+
+### Changed
+
+- Nonempty declarations participate in snapshot hashes and semantic identity. Rotating a provider value alone preserves these identifiers. Detected plaintext in provenance makes the snapshot PARTIAL and clears the dependency fingerprint.
+
 ## [1.7.7]
 
 ### Added

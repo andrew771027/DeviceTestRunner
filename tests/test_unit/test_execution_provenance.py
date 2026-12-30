@@ -454,7 +454,7 @@ def test_fingerprint_and_snapshot_hash_unchanged_when_provenance_declared(tmp_pa
         resolved_config=legacy,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.7",
+        runner_version="1.7.8",
     )
 
     m2 = build_manifest(
@@ -462,7 +462,7 @@ def test_fingerprint_and_snapshot_hash_unchanged_when_provenance_declared(tmp_pa
         resolved_config=with_spec,
         environment={},
         run_dir=tmp_path,
-        runner_version="1.7.7",
+        runner_version="1.7.8",
     )
 
     for key in (

@@ -1,6 +1,6 @@
 # Device Test Runner 使用手冊
 
-適用版本：v1.7.7。本手冊說明如何設定、執行與判讀測試。需要 Python 3.11 以上、4.0 以下。安裝步驟見 [README](../README.md#安裝)。
+適用版本：v1.7.8。本手冊說明如何設定、執行與判讀測試。需要 Python 3.11 以上、4.0 以下。安裝步驟見 [README](../README.md#安裝)。
 
 先完成第一個流程，再依需要查閱設定參考。本文的「必填／選填」以 YAML 經 ConfigLoader 載入的行為為準；Python API 的差異另行說明。
 
@@ -8,6 +8,7 @@
 - [設定欄位參考](#設定欄位參考)
 - [Artifact 驗證參考](#artifact-驗證參考)
 - [使用靜態變數](#使用靜態變數)
+- [傳遞密鑰](#傳遞密鑰)
 - [路徑與環境變數](#路徑與環境變數)
 - [CLI 與結果判讀](#cli-與結果判讀)
 - [追蹤執行依賴](#追蹤執行依賴)
@@ -234,6 +235,7 @@ YAML 根節點必須是 mapping（鍵值表）。欄位名稱區分大小寫；`
 | `artifact` | 必填 | mapping；無預設 | 指定輸出目錄與驗證規則 | `output_dir: artifacts` |
 | `variables` | 選填 | mapping；省略為 `{}`，null 不合法 | 定義固定 scalar 值，供 device.serial、command、step timeout 與驗證 path 引用 | `step_timeout: 5` |
 | `retry` | 選填 | mapping；最多一次、不延遲、不重試 | 指定可重試失敗與上限 | `max_attempts: 3` |
+| `secrets` | 選填 | mapping，預設無宣告 | [傳遞密鑰](#傳遞密鑰) | `{}` |
 | `provenance` | 選填 | mapping，省略時不蒐集 | [追蹤執行依賴](#追蹤執行依賴) | `{inputs: [{id: entry, kind: script, path: main.py}]}` |
 | `run_timeout_seconds` | 選填 | 有限正數；省略／null 為不限時 | 限制 normal scope，含準備、scenario 與 retry delay | `3600` |
 | `cleanup_timeout_seconds` | 選填 | 有限正數；省略／null 為不限時 | teardown 與 global_teardown 共用清理預算 | `60` |
@@ -416,9 +418,43 @@ serial 的引用錯誤發生在建立 run 子目錄之前；command／path 的�
 
 每次 run 只綁定一次，沿用同一份 host 快照；retry 沿用已解析值。serial 自身不能引用 device namespace，因為當時尚未綁定。空值、非字串或未解析模板在建立 run 子目錄前失敗；未知 device 欄位在命令或路徑解析時失敗，可能留下空目錄，兩者都不產生 result.json。這些引用也能放入 timeout_second，但因值為字串會被拒絕。完整無裝置範例見 [Runtime Context 指南](variables/runtime_context.md)。
 
+## 傳遞密鑰
+
+將以下片段加到入門 YAML 頂層。先執行 `export DTR_DEMO_TOKEN=demo_only_178_xyz`，再用原命令執行。這是假值，實際使用時由主機或 CI 提供憑證。
+
+```yaml
+secrets:
+  api_token:
+    provider: env
+    key: DTR_DEMO_TOKEN
+    target_env: APP_TOKEN
+```
+
+要確認注入，可在入門範例的 `write_csv` 前加入以下步驟。子程序直接讀取環境，不印出值。成功時兩步都應通過，示範結束後執行 `unset DTR_DEMO_TOKEN`。
+
+```yaml
+      - name: check_token
+        type: command
+        command: 'python -c "import os; assert os.environ[''APP_TOKEN'']"'
+        timeout_second: 10
+```
+
+| 欄位 | 型別與預設 | 用途與範例 |
+| --- | --- | --- |
+| `secrets.<id>` | 每項必填 mapping，無預設 | 如 `api_token`，只接受下列三欄 |
+| `secrets.<id>.provider` | 必填字串，無預設 | 固定為 `env` |
+| `secrets.<id>.key` | 必填字串，無預設 | 主機來源名稱，如 `DTR_DEMO_TOKEN` |
+| `secrets.<id>.target_env` | 必填字串，無預設 | 子程序名稱，如 `APP_TOKEN`，不可重複或使用 `RUN_ARTIFACT_DIR`、`DEVICE_TEST_RUNNER_ROOT` |
+
+省略、`null` 或 `{}` 代表無宣告。`[]` 不合法。ID、來源與目標名稱須符合 `[A-Za-z_][A-Za-z0-9_]*`。載入時檢查格式，每次 run 開始時取值。缺值、空字串、NUL、CR 或 LF 會引發 `SecretResolutionError`，此時尚未蒐集依賴或建立本次目錄。請檢查啟動環境。不要使用 `${{ env.DTR_DEMO_TOKEN }}`、`${{ secrets.api_token }}` 或直接填入原值。設定字串只要含有已知密鑰就可能被拒絕。
+
+內建 executor 在每個 lifecycle 命令（含清理）啟動前移除來源鍵，再寫入目標鍵，覆蓋同名值。請選用不同且專用的名稱。其他主機變數仍可能被繼承，provenance worker 也會複製主機環境。只執行可信任的工具。
+
+stdout 和 stderr 各自將完整原值替換為 `[REDACTED]`，日誌、主控台與報告中的擷取文字沿用此結果。跨串流、編碼後的值、其他報告欄位和腳本自行寫入的檔案沒有全面遮罩。分享前檢查內容與存取權限。詳見 [Secret Management](variables/secret_management.md)。
+
 ## 路徑與環境變數
 
-命令繼承啟動 runner 的環境變數，executor 另外設定下表中的兩個值。它們是 subprocess 的環境變數，不是 YAML 設定欄位。
+命令依上節規則繼承並調整環境變數，executor 另外設定下表中的兩個值。它們是 subprocess 的環境變數，不是 YAML 設定欄位。
 
 | 變數名稱 | 必填／選填 | 意義與用途 | 範例 |
 | --- | --- | --- | --- |
@@ -613,7 +649,7 @@ artifacts/
     "device_serial": "demo",
     "device_product": "demo",
     "device_build": "demo",
-    "runner_version": "1.7.7",
+    "runner_version": "1.7.8",
     "started_at": "2026-09-12T00:00:00+00:00",
     "finished_at": "2026-09-12T00:00:01+00:00",
     "cancel_requested": false,
@@ -719,7 +755,7 @@ Runner 只蒐集明列的項目。相對路徑以啟動 Runner 時的工作目�
 | 輸出欄位 | 型別／出現時機 | 意義 |
 | --- | --- | --- |
 | `schema_version` | integer，固定 1 | Manifest 格式版本 |
-| `runner_version` | string | Runner 版本，1.7.7 |
+| `runner_version` | string | Runner 版本，1.7.8 |
 | `created_at` | string | 建立快照的 UTC ISO timestamp |
 | `python_version` | string | 執行中的 Python 版本 |
 | `platform.system`, `platform.machine` | string | 主機平台與架構 |
@@ -735,6 +771,8 @@ Runner 只蒐集明列的項目。相對路徑以啟動 Runner 時的工作目�
 | `result_status` | string，嘗試完成時加入 | 同 `result.json` 的 `summary.status` |
 | `finished_at` | string，完成或失敗時加入 | `COMPLETED` 使用報告的 UTC 結束時間；`FAILED` 使用嘗試寫入失敗狀態的時間 |
 | `errors` | list[object]，失敗時加入 | 每筆記錄例外階段 `phase` 與類別名稱 `type`，省略例外訊息 |
+| `secret_management` | object | `policy_version` 為 1，`fingerprint_policy` 為 `secret_values_excluded`，`managed_text_outputs` 為 `redact_before_persistence`，`external_artifacts` 為 `not_scanned` |
+| `secret_management.declarations` | list[object] | 無宣告時為空。每項含 `id`、`target_env` 與 `status: INJECTED`，表示已準備注入，不能證明命令已執行 |
 | `notes` | list[string] | 指紋與敏感資訊限制 |
 
 `COMPLETED` 表示 `result.json` 已保存。請用 `result_status` 或報告的 `summary.status` 判斷測試通過、失敗、取消或逾時。`FAILED` 表示 Runner 的執行或收尾拋出例外。若報告已保存，但寫入 `COMPLETED` 失敗，`FAILED` 可同時帶有 `result_status`，同目錄也可保留 `result.json`。
@@ -742,6 +780,8 @@ Runner 只蒐集明列的項目。相對路徑以啟動 Runner 時的工作目�
 初始 `PREPARED` 保存失敗時，Runner 直接拋出例外，命令尚未啟動。程序突然終止或寫入 `FAILED` 也失敗時，磁碟上可能仍是 `PREPARED`。Runner 會重拋單一例外，多個例外則以例外群組傳回。Python 3.11+ 才提供這條路徑使用的例外 API。
 
 狀態流程圖與功耗測試的判讀範例見 [Execution Manifest 指南](variables/executioin_manifest.md#reading-manifest-and-report-status)。
+
+非空的 `secrets` 宣告會納入設定快照及語意指紋，來源名稱可見。只輪替值不會改變設定指紋。若 Runner 在依賴快照中偵測到密鑰，會遮罩字串值、標記 `PARTIAL`、設 `complete=false` 並清空依賴指紋。
 
 比較指紋時先確認演算法與契約版本一致。[語意指紋](variables/semantic_fingerprint.md) 使用未遮罩的有效設定，低熵值可能被猜出，請限制 manifest 存取。依賴指紋相同也只代表已宣告的觀測值一致。
 

@@ -8,26 +8,11 @@ Protect *declared* secrets for Runner-managed outputs without changing v1.7.5 sa
 
 ## Versioned architecture
 
-```mermaid
-flowchart TD
-    YAML[YAML secrets declaration] --> Loader[ConfigLoader / schema validation]
-    Loader --> Guard[Forbidden templating and literal scanning]
-    Guard --> Provider[SecretProvider]
-    Provider -->|missing| Abort[Safe error: no run directory or subprocess]
-    Provider -->|resolved in memory| Scope[Scoped ContextVar SecretLease]
-    Scope --> Prov[Provenance: source env keys omitted from worker]
-    Prov --> Context[Configuration / runtime resolution]
-    Context --> Prepared[PREPARED manifest: metadata only]
-    Prepared --> Executor[Existing SubprocessExecutor shell=True]
-    Scope -->|environment only| Executor
-    Executor --> Logs[Streaming Redaction before StepLogWriter write]
-    Logs --> Result[Sanitized RunResult / result.json]
-    Result --> Completed[COMPLETED manifest]
-    Executor --> Cleanup[Existing teardown and global teardown]
-    Cleanup --> Result
-```
+See the [class and sequence diagrams](../architecture/architecture_v1.7.8.md) for the preparation gate, lifecycle and cleanup. The provenance worker copies the host environment. Source-key filtering applies to lifecycle commands launched by the built-in executor.
 
 ## YAML declaration
+
+This fragment assumes a project script. For a complete local exercise, follow the [user manual](../user_manual.md#傳遞密鑰).
 
 ```yaml
 secrets:
@@ -43,7 +28,7 @@ lifecycle:
     steps:
       - name: read_token_inside_child
         type: command
-        command: "python scripts/power_test.py"
+        command: "python \"$DEVICE_TEST_RUNNER_ROOT/scripts/power_test.py\""
         timeout_second: 10
 ```
 
@@ -55,31 +40,31 @@ export DTR_POWER_API_TOKEN='DEMO_DTR_NOT_A_REAL_CREDENTIAL'
 # token = os.environ['POWER_API_TOKEN']
 ```
 
-**Declaration schema:** `secrets` is an optional mapping indexed by secret ID. Each declaration has exactly three fields: `provider`, `key` (source env key), `target_env` (subprocess env key). v1.7.8 supports `provider: env` and nonempty values only. Unsupported/missing/invalid values cause a `SecretResolutionError` before provenance, artifacts, or lifecycle. Duplicate/reserved target names are rejected. The source key is stripped from child env and only the target env key is injected. Other preexisting host variables are still inherited by the legacy executor.
+**Declaration schema:** `secrets` is an optional mapping indexed by secret ID. Each declaration has exactly three fields: `provider`, `key` (source env key), `target_env` (subprocess env key). v1.7.8 supports `provider: env` and nonempty strings without NUL, CR or LF. Unsupported/missing/invalid values cause a `SecretResolutionError` before provenance, artifacts, or lifecycle. Duplicate/reserved target names are rejected. The source key is stripped from child env and only the target env key is injected. Other preexisting host variables are still inherited by the legacy executor.
 
 **Provider interface:** `SecretProvider.get(key: str) -> str | None`. `EnvironmentSecretProvider` is the only YAML-selectable adapter in this release; use `DeviceTestRunner(secret_providers={...})` to supply an injectable test provider, but explicitly extending YAML provider allowlisting requires security review. No network-based provider is implemented.
 
 ## Flow & failure policy
 
 1. `ConfigLoader.load()` validates the secret declaration schema, but does not load secret values.
-2. `DeviceTestRunner.run()` refuses use of a declared secret's **source** environment variable via `${{ env.* }}` and all `${{ secrets.* }}` normal template references. It also rejects known literal secret values embedded in any config field (except the declaration itself).
+2. `DeviceTestRunner.run()` refuses use of a declared secret's **source** environment variable via `${{ env.* }}` and the literal template prefix `${{ secrets.` when declarations exist. It also rejects known literal secret values in configuration string values before and after device resolution, excluding declarations and mapping keys. Later command and path expansion has no equivalent final scan.
 3. Resolve secrets into a **scoped in-memory lease** before running provenance collection and before creating a run directory. The lease is released with `ContextVar.reset()` in `finally`, even on exception.
-4. The existing Executor receives an `environment` mapping with secret **target** keys only. Secret values never appear in the executed `step.command` or as command-line arguments as a result of DTR's secret feature. **`shell=True` remains** for legacy compatibility; never interpolate secrets into command lines yourself.
+4. The executor reads the lease, removes source keys from a copy of the host environment and then sets target keys. A target matching a source reintroduces that name. Secret values never appear in the executed `step.command` or as command-line arguments as a result of DTR's secret feature. **`shell=True` remains** for legacy compatibility; never interpolate secrets into command lines yourself.
 5. `StepLogWriter` runs an overlap-aware incremental redactor on stdout/stderr. Both console output, `.log` files and `StepAttemptResult` strings contain redacted text. Buffering protects secret values even when readers deliver fragments at arbitrary boundaries. The writer flushes before Executor constructs `StepAttemptResult`.
-6. `RunResult` is redacted again as defense in depth before calling the existing atomic `JsonReporter`.
-7. The existing finalization sequence remains `PREPARED -> execute -> cleanup -> result.json -> COMPLETED`; failure paths still attempt FAILED manifest persistence and retain original exception type and identity. Text in exception `args` is redacted before re-raising for managed diagnostics.
+6. `RunResult` carries the masked attempt streams. `JsonReporter` serializes the result directly without a second redaction pass.
+7. The existing finalization sequence remains `PREPARED -> execute -> cleanup -> result.json -> COMPLETED`; failure paths still attempt FAILED manifest persistence and retain original exception type and identity. For errors accumulated after PREPARED, text in exception `args` is redacted before re-raising for managed diagnostics.
 
 ### Persisted information
 
 | Surface | Policy |
 |---|---|
 | YAML secret declaration | Secret ID, provider and source/target **names** only; never include raw value in YAML |
-| `execution_manifest.json` | Safe declaration metadata (`id`, `status`, `target_env`); no secret values, no value digests |
+| `execution_manifest.json` | `secret_management.declarations` lists id, status and target_env. The resolved configuration also includes provider and source names |
 | Source / resolved snapshot hashes | Secret declaration changes can affect hash; secret **value** changes do not. v1.7.7 legacy hashes remain identical if no secret declaration exists |
 | v1.7.6 Semantic Fingerprint | Effective configuration and safe secret **references**, never secret values or secret-value hashes. Same declaration + different secret value = same semantic fingerprint |
-| v1.7.7 Dependency Fingerprint | Unchanged; no secret value included by the Secret Management feature. Provenance itself may hash a file that contains embedded credentials; do not declare secret-bearing files as ordinary public provenance inputs. |
-| Console / stdout / stderr / `RunResult` | Exact declared secret values masked before controlled output is stored or printed |
-| `result.json` / runner JSON | Redacted before atomic serialization |
+| v1.7.7 Dependency Fingerprint | A match in the canonical provenance snapshot triggers string masking, PARTIAL, complete=false and a null digest. Provenance itself may hash a file that contains embedded credentials; do not declare secret-bearing files as ordinary public provenance inputs. |
+| Captured stdout / stderr in console, logs and attempts | Exact declared secret values masked before controlled output is stored or printed |
+| `result.json` / runner JSON | Captured streams already masked. Other fields receive no general scan |
 | `errors[]` in manifest | Type and phase only; never exception message |
 | External script-written artifacts | **Not scanned, not redacted, not encrypted**; `RUN_ARTIFACT_DIR` is visible to scripts, which can save raw secrets there |
 
@@ -94,7 +79,7 @@ A secret's presence, provider reference and target name may change the *configur
 ### Limitations and future work
 
 - v1.7.7 inherited `shell=True`; child programs can copy secrets to files or leak them to subprocess arguments. Future versions should introduce an `argv` executor (`shell=False`), controlled env allowlisting and explicit redaction for child-created artifacts.
-- Redaction matches **raw exact values only**. Encoded, hashed, transformed, split-between-stdout-and-stderr, or previously unknown secret values may evade detection. Long secrets incur bounded-lookahead latency. Binary streams and file paths are not sanitized by this stream policy.
+- Redaction matches **raw exact values only**. Encoded, hashed, transformed, split-between-stdout-and-stderr, or previously unknown secret values may evade detection. Long or overlapping matches can delay output. Binary streams and file paths are not sanitized by this stream policy.
 - Arbitrary Python exceptions may include sensitive details in custom exception attributes, chained exceptions, tracebacks or objects outside `args`, which are not automatically sanitized. Do not log exception `repr` directly outside Runner control.
 - Child processes inherit unrelated host environment variables; reduce this in a later isolated executor. Declared **source** env keys are removed from the child environment, but inherited env still needs review.
 - Concurrent independent DTR `run()` calls are isolated via `ContextVar`, provided callers do not intentionally share execution context across threads.
@@ -104,9 +89,9 @@ A secret's presence, provider reference and target name may change the *configur
 ## Testing
 
 ```bash
-python -m pip install pytest pyyaml
-PYTHONPATH=. python -m pytest -q tests/test_secret_management.py
-PYTHONPATH=. python -m pytest -q tests/
+poetry install
+poetry run python -m pytest -q tests/test_unit/test_secret_management.py
+poetry run python -m pytest -q tests/
 ```
 
 The test suite uses **synthetic tokens**, not real credentials. It covers normal success, failures, cancellation cleanup, missing values, configuration template prohibition, overlapping/fragmented log redaction, external artifact limitation, provider adapter protocol, manifest and fingerprint stability, and v1.7.7 regression.

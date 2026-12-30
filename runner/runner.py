@@ -47,7 +47,7 @@ from runner.variables import StaticVariableResolver
 
 
 class DeviceTestRunner:
-    VERSION = "1.7.7"
+    VERSION = "1.7.8"
 
     def __init__(
         self,

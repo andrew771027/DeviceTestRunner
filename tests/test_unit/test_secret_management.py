@@ -190,6 +190,11 @@ def managed_texts(result):
 
 
 def test_normal_run_injects_value_and_redacts_every_managed_output(tmp_path, monkeypatch, capsys):
+    """
+    Given a declared token
+    When a child prints it on both streams
+    Then attempts contain masks and managed files omit the token
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command=script(tmp_path))
@@ -236,6 +241,11 @@ def test_normal_run_injects_value_and_redacts_every_managed_output(tmp_path, mon
 
 
 def test_failing_command_execption_diagnostics_are_redacted(tmp_path, monkeypatch):
+    """
+    Given a child that raises with the token
+    When the command fails
+    Then stderr contains a mask and managed files omit the token
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command=script(tmp_path, mode="fail"))
@@ -261,6 +271,11 @@ def test_failing_command_execption_diagnostics_are_redacted(tmp_path, monkeypatc
 
 
 def test_cancellation_runs_cleanup_and_redacts(tmp_path, monkeypatch):
+    """
+    Given a sleeping child and cleanup marker
+    When a timer requests cancellation
+    Then cleanup writes the marker and managed files omit the token
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     main = script(tmp_path, mode="sleep")
@@ -306,6 +321,11 @@ def test_cancellation_runs_cleanup_and_redacts(tmp_path, monkeypatch):
 
 
 def test_prepared_failure_does_not_leak_scope(tmp_path, monkeypatch):
+    """
+    Given a failing manifest writer
+    When PREPARED raises OSError
+    Then the scope resets and no stdout log appears
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command=script(tmp_path))
@@ -337,6 +357,11 @@ def test_prepared_failure_does_not_leak_scope(tmp_path, monkeypatch):
 
 
 def test_missing_secret_fails_before_any_directory_or_provenance(tmp_path, monkeypatch):
+    """
+    Given an unset source key
+    When the runner resolves the token
+    Then resolution fails and the output tree stays empty
+    """
     monkeypatch.delenv("DTR_TEST_SOURCE", raising=False)
 
     config = configured(tmp_path, command="echo safe")
@@ -360,6 +385,11 @@ def test_missing_secret_fails_before_any_directory_or_provenance(tmp_path, monke
 
 
 def test_external_artifact_is_not_scanned(tmp_path, monkeypatch):
+    """
+    Given a script writing external.txt
+    When the run finishes
+    Then the file retains plaintext and policy reports not_scanned
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command=script(tmp_path, mode="artifact"))
@@ -386,6 +416,11 @@ def test_external_artifact_is_not_scanned(tmp_path, monkeypatch):
 
 
 def test_secret_value_change_does_not_change_fingerprints(tmp_path, monkeypatch):
+    """
+    Given a fixed declaration
+    When two runs use different values
+    Then both snapshot hashes and semantic identity match
+    """
     config = configured(tmp_path, command=script(tmp_path))
 
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
@@ -421,6 +456,11 @@ def test_secret_value_change_does_not_change_fingerprints(tmp_path, monkeypatch)
 
 
 def test_secret_declaration_changes_fingerprint(tmp_path):
+    """
+    Given a loaded declaration
+    When only its source key changes
+    Then the semantic fingerprint changes
+    """
     base = configured(tmp_path, command="echo safe")
 
     altered = replace(
@@ -438,6 +478,11 @@ def test_secret_declaration_changes_fingerprint(tmp_path):
 
 
 def test_environment_secret_template_is_rejected(tmp_path, monkeypatch):
+    """
+    Given a declared source key
+    When a template references that environment key
+    Then the runner rejects interpolation
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command="echo ${{ env.DTR_TEST_SOURCE }}")
@@ -460,6 +505,11 @@ def test_environment_secret_template_is_rejected(tmp_path, monkeypatch):
 
 
 def test_direct_secret_expression_is_rejected(tmp_path, monkeypatch):
+    """
+    Given a declared token
+    When a secrets template references it
+    Then the runner rejects interpolation
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command="echo ${{ secrets.api_token }}")
@@ -482,6 +532,11 @@ def test_direct_secret_expression_is_rejected(tmp_path, monkeypatch):
 
 
 def test_source_key_removed_from_child_environment(tmp_path, monkeypatch):
+    """
+    Given distinct source and target names
+    When a child checks its environment
+    Then the target is populated and the source absent
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     check_env = (
@@ -517,6 +572,11 @@ def test_source_key_removed_from_child_environment(tmp_path, monkeypatch):
     ],
 )
 def test_invalid_secret_never_written(tmp_path, monkeypatch, secret):
+    """
+    Given an empty or multiline value
+    When the runner resolves it
+    Then resolution fails without run files
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", secret),
 
     config = configured(tmp_path, command="echo must-not-run")
@@ -557,6 +617,11 @@ def test_invalid_secret_never_written(tmp_path, monkeypatch, secret):
     ],
 )
 def test_unsafe_secret_schema_is_rejected(tmp_path, bad):
+    """
+    Given an invalid key, target, provider or extra field
+    When the loader validates YAML
+    Then it raises SecretResolutionError
+    """
     p = write_yaml(tmp_path)
 
     raw = yaml.safe_load(p.read_text())
@@ -570,6 +635,12 @@ def test_unsafe_secret_schema_is_rejected(tmp_path, bad):
 
 
 def test_provider_protocol_allows_future_adapter(tmp_path):
+    """
+    Given a fake provider
+    When resolve_secrets retrieves its value
+    Then the target receives it and lease repr hides it
+    """
+
     class Provider:
         def get(self, key):
             return "FROM_FAKE_PROVIDER" if key == "SOURCE" else None
@@ -585,6 +656,11 @@ def test_provider_protocol_allows_future_adapter(tmp_path):
 
 
 def test_stream_redactor_split_and_overlap(tmp_path):
+    """
+    Given two overlapping tokens
+    When three chunks are fed and flushed
+    Then one mask replaces the union
+    """
     r = Redactor({"a": "abc123", "b": "123xyz"})
 
     stream = r.stream()
@@ -604,6 +680,11 @@ def test_stream_redactor_split_and_overlap(tmp_path):
 
 
 def test_stream_redactor_keeps_distinct_values_and_repeats():
+    """
+    Given two distinct tokens
+    When one occurs twice in a chunk
+    Then three masks preserve spacing
+    """
     r = Redactor({"a": "AAAxxxx", "b": "BBBxxxx"})
 
     stream = r.stream()
@@ -614,6 +695,11 @@ def test_stream_redactor_keeps_distinct_values_and_repeats():
 
 
 def test_literal_secret_not_allowed_in_variables_or_snapshots(tmp_path, monkeypatch):
+    """
+    Given a token copied into variables
+    When the runner checks the configuration
+    Then a literal error stops execution
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command="echo safe")
@@ -638,6 +724,11 @@ def test_literal_secret_not_allowed_in_variables_or_snapshots(tmp_path, monkeypa
 
 
 def test_arbitrary_execution_failure_message_is_sanitized(tmp_path, monkeypatch):
+    """
+    Given an executor raising with a token
+    When the runner propagates RuntimeError
+    Then the message reads fault:[REDACTED]
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     config = configured(tmp_path, command="echo safe")
@@ -665,6 +756,11 @@ def test_arbitrary_execution_failure_message_is_sanitized(tmp_path, monkeypatch)
 
 
 def test_provenance_accidental_secret_disables_dependency_fingerprint(tmp_path, monkeypatch):
+    """
+    Given a collector returning a token
+    When the runner writes the manifest
+    Then provenance is PARTIAL with no digest or exposed token
+    """
     monkeypatch.setenv("DTR_TEST_SOURCE", SECRET)
 
     from runner import runner as module

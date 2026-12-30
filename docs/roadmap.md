@@ -1,6 +1,6 @@
 # Device Test Runner Roadmap
 
-目前套件與 runtime 為 1.7.7。已實作執行依賴蒐集與工具宣告驗證。見[完成條件](definition_of_done/definition_of_done_v1.7.7.md)。
+目前套件與 runtime 為 1.7.8。已實作環境密鑰注入與串流遮罩。見[完成條件](definition_of_done/definition_of_done_v1.7.8.md)。
 
 本文件保留各版本的功能規劃。`Completed` 表示該節記錄的功能已完成；`Planned` 與 `Future` 表示尚未實作。實際發佈條件與驗證結果請見各版本的完成條件文件。
 
@@ -715,10 +715,12 @@ Implemented。見[執行依賴契約](variables/execution_provenance.md)。
 
 #### 目標與範圍
 
-* [ ] 定義 secret 宣告、來源引用與 subprocess 注入方式，以及缺值時的失敗行為。
-* [ ] 定義設定快照、manifest、診斷訊息與 stdout／stderr 的遮罩政策，避免保存 secret 原值。
-* [ ] 定義 artifacts 的處理邊界、保存與存取責任，以及外部 secret provider 的擴充介面。
-* [ ] 定義 secret 變更對 fingerprint 與重現檢查的影響，避免將可猜測 secret 的雜湊當作公開識別值。
+* [x] 定義 secret 宣告、來源引用與 subprocess 注入方式，以及缺值時的失敗行為。
+* [x] 定義設定快照、manifest、診斷訊息與 stdout／stderr 的遮罩政策，避免保存 secret 原值。
+* [x] 定義 artifacts 的處理邊界、保存與存取責任，以及外部 secret provider 的擴充介面。
+* [x] 定義 secret 變更對 fingerprint 與重現檢查的影響，避免將可猜測 secret 的雜湊當作公開識別值。
+
+詳見[密鑰管理](variables/secret_management.md)與[測試矩陣](test_matrix/test_matrix_v1.7.8.md)。後續需評估 worker 環境隔離與報告全欄位遮罩。
 
 #### 驗收與依賴
 
@@ -747,7 +749,7 @@ Planned。重現執行的驗收以輸入與流程可重建為範圍，量測結�
 
 ### v1.7.x 發佈驗證與里程碑順序
 
-已實作 v1.7.5 可靠性、v1.7.6 fingerprint 與 v1.7.7 provenance。後續順序為 v1.7.8 secret 管理 → v1.7.9 重現執行，再由 v1.8 提供獨立的安裝與 CLI 介面。可靠性中的發佈阻擋修正須優先處理；各版本可獨立驗收，v1.9 Recorder Lifecycle 可在可靠性基礎穩定後平行規劃，無須等待全部重現能力完成。
+已實作 v1.7.5 可靠性、v1.7.6 fingerprint、v1.7.7 provenance 與 v1.7.8 secret 管理。後續順序為 v1.7.9 重現執行，再由 v1.8 提供獨立的安裝與 CLI 介面。可靠性中的發佈阻擋修正須優先處理；各版本可獨立驗收，v1.9 Recorder Lifecycle 可在可靠性基礎穩定後平行規劃，無須等待全部重現能力完成。
 
 以下檢查適用於各待發佈版本，逐版記錄證據：
 
@@ -1647,13 +1649,13 @@ Done
 
 ## 開發優先順序
 
-目前已實作 v1.7.7 執行依賴蒐集。接下來的開發優先順序：
+目前已實作 v1.7.8 密鑰管理。接下來的開發優先順序：
 
 ```text
 1. 程序清理的平台驗證與發佈確認
 2. v1.6.2 CLI timeout exit code、平台驗證與發佈
 3. v1.6.3 cleanup 邊界測試與 v1.7.5 的 CI 矩陣驗證
-4. 優先修正 v1.7.x 發佈阻擋缺陷；推進 v1.7.8 secret 管理與 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
+4. 優先修正 v1.7.x 發佈阻擋缺陷；推進 v1.7.9 重現執行；接續 v1.8 Installable CLI；runtime context 依既有範圍持續補齊
 5. v1.9 Recorder Lifecycle
 6. v1.10 Hook and Teardown Guarantees
 7. v1.11 Execution Summary

@@ -427,7 +427,7 @@ def validate_schema(raw: dict) -> None:
                 errors=errors,
                 minimum=0.00000001,
             )
-    
+
     if "secrets" in raw:
         validate_secret_config(raw["secrets"])
 

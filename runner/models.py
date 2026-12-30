@@ -129,7 +129,7 @@ class RunnerConfig:
     provenance: dict[str, Any] | None = None
 
     # v1.7.7 observational specification
-    secrets: dict[str, Any] | None = None 
+    secrets: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

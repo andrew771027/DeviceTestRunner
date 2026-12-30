@@ -39,6 +39,7 @@ v1.7.4 的雜湊與落盤快照見 [Execution Manifest](#v1-7-4)。v1.7.5 的寫
 | `hashlib.sha256()`、明確 JSON bytes | 標準函式庫與測試 oracle | 獨立計算預期 canonical digest | [v1.7.4](#v1-7-4) |
 | `pytest.raises(ExceptionGroup)`、`dataclasses.replace()` | pytest 與標準函式庫 | 檢查多個原始例外，為 watchdog 測試替換巢狀設定 | [v1.7.5](#v1-7-5) |
 | `monkeypatch.chdir`、`setenv`、`subprocess.run` | pytest 與標準函式庫 | 隔離相對路徑、替換 PATH 與建立 Git 提交 | [v1.7.7](#v1-7-7) |
+| `capsys`、`monkeypatch`、`threading.Timer` | pytest fixture 與標準函式庫 | 檢查遮罩、注入錯誤與觸發取消 | [v1.7.8](#v1-7-8) |
 | 模擬時鐘 | 測試技巧 | 由測試推進時間，不必真的等待 | [v1.6.0](#v1-6-0) |
 | `pytest.approx()` | 比較工具 | 容許浮點數計算的小誤差 | [v1.6.0](#v1-6-0) |
 | `@pytest.mark.retry` 等 | 自訂 marker | 將測試分類，方便選擇執行 | [v1.5.0](#v1-5-0) |
@@ -136,6 +137,7 @@ python -m pytest -k timeout -v
 | 版本 | 閱讀重點 | 測試覆蓋與證據 |
 | --- | --- | --- |
 | [v1.7.7](#v1-7-7) | Execution Provenance | [Test matrix](test_matrix/test_matrix_v1.7.7.md) |
+| [v1.7.8](#v1-7-8) | Secret Management | [Test matrix](test_matrix/test_matrix_v1.7.8.md) |
 | [v1.7.6](#v1-7-6) | Semantic Fingerprint | [Contract](variables/semantic_fingerprint.md) |
 | [v1.7.5](#v1-7-5) | Failure injection, exception groups and local watchdog cleanup | [Test matrix](test_matrix/test_matrix_v1.7.5.md) |
 | [v1.7.4](#v1-7-4) | Canonical digest oracle, real subprocess snapshot checks and atomic overwrite | [Test matrix](test_matrix/test_matrix_v1.7.4.md) |
@@ -706,3 +708,16 @@ poetry run pytest -q tests/test_unit/test_execution_provenance.py -k 'worker_fai
 ```
 
 詳見[測試矩陣](test_matrix/test_matrix_v1.7.7.md)與[驗證紀錄](definition_of_done/definition_of_done_v1.7.7.md)。
+
+<a id="v1-7-8"></a>
+
+## v1.7.8 — Secret Management
+
+執行 `poetry run pytest -q tests/test_unit/test_secret_management.py`。使用合成值，避免把真實憑證寫入 pytest 的失敗訊息或暫存檔。
+
+- `configured()` 產生暫存 YAML，`script()` 建立真的 Python 子程序腳本。用 `monkeypatch.setenv` 或 `delenv` 控制來源。成功案例用 `capsys.readouterr().out` 檢查主控台，再用 `managed_texts()` 逐一讀取 JSON 與 log。外部文字檔另行斷言。
+- `test_cancellation_runs_cleanup_and_redacts` 用標準函式庫 `threading.Timer` 觸發取消，再讀取清理標記。這個案例沒有送出作業系統訊號。
+- `monkeypatch.setattr` 分別替換 runner 模組引用的 `save_manifest`、`collect_provenance` 或 executor 的 `execute`，隔離寫入失敗、觀測值洩漏與例外訊息。Fake provider 直接測試 `resolve_secrets`。
+- 串流案例將多次 `feed()` 和最後一次 `finish()` 的回傳值串接後比對，涵蓋跨片段重疊與重複值。參數化的無效值有兩筆相同 LF，未直接測到 CR 或 NUL。
+
+詳見[測試矩陣](test_matrix/test_matrix_v1.7.8.md)與[驗證紀錄](definition_of_done/definition_of_done_v1.7.8.md)。

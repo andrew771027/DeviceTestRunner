@@ -77,6 +77,7 @@ class ConfigLoader:
             lifecycle=lifecycle,
             artifact=artifact,
             provenance=raw.get("provenance"),
+            secrets=raw.get("secrets"),
         )
 
         validate_cross_fields(config)

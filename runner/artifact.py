@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import List, TextIO
 
 from runner.models import ArtifactValidationRule
+from runner.secret_management import ACTIVE_SECRETS
 
 
 class StepLogWriter:
@@ -25,6 +26,10 @@ class StepLogWriter:
         self.stderr_path = stderr_path
         self.show_console = show_console
 
+        lease = ACTIVE_SECRETS.get()
+        self._stdout_redaction = lease.redactor.stream() if lease else None
+        self._stderr_redaction = lease.redactor.stream() if lease else None
+
         self._stdout_lines: List[str] = []
         self._stderr_lines: List[str] = []
 
@@ -38,6 +43,12 @@ class StepLogWriter:
         self._stderr_file = self.stderr_path.open("w", encoding="utf-8")
         return self
 
+    def flush_pending(self) -> None:
+        if self._stdout_redaction is not None:
+            self._write_stdout_safe(self._stdout_redaction.finish())
+        if self._stderr_redaction is not None:
+            self._write_stderr_safe(self._stderr_redaction.finish())
+
     def __exit__(self, exception_type, exception, traceback) -> None:
         if self._stdout_file is not None:
             self._stdout_file.close()
@@ -48,6 +59,19 @@ class StepLogWriter:
 
     def write_stdout(self, line: str) -> None:
         self._require_open()
+        if self._stdout_redaction:
+            line = self._stdout_redaction.feed(line)
+        self._write_stdout_safe(line)
+
+    def write_stderr(self, line: str) -> None:
+        self._require_open()
+        if self._stderr_redaction:
+            line = self._stderr_redaction.feed(line)
+        self._write_stderr_safe(line)
+
+    def _write_stdout_safe(self, line: str) -> None:
+        if not line:
+            return
         self._stdout_lines.append(line)
 
         assert self._stdout_file is not None
@@ -62,8 +86,9 @@ class StepLogWriter:
                 output_stream=sys.stdout,
             )
 
-    def write_stderr(self, line: str) -> None:
-        self._require_open()
+    def _write_stderr_safe(self, line: str) -> None:
+        if not line:
+            return
         self._stderr_lines.append(line)
 
         assert self._stderr_file is not None

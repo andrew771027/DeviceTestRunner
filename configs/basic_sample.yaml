@@ -11,6 +11,15 @@ device:
 run_timeout_seconds: 3600
 cleanup_timeout_seconds: 60
 
+# Optional demo: uncomment this declaration and the check_power_token step.
+# Before running, set a synthetic value: export DTR_DEMO_TOKEN=demo_only_178_xyz
+# All lifecycle commands receive POWER_API_TOKEN. Never put real tokens in YAML.
+# secrets:
+#   api_token:
+#     provider: env
+#     key: DTR_DEMO_TOKEN
+#     target_env: POWER_API_TOKEN
+
 retry:
   max_attempts: 3
   delay_seconds: 1
@@ -36,6 +45,12 @@ lifecycle:
         timeout_second: 10
   scenario:
     steps:
+      # Verify injection without printing the token.
+      # - name: check_power_token
+      #   type: command
+      #   command: |
+      #     python3 -c 'import os, sys; sys.exit(0 if os.getenv("POWER_API_TOKEN") and "DTR_DEMO_TOKEN" not in os.environ else 1)'
+      #   timeout_second: 10
       - name: run_scenario
         type: command
         command: bash "$DEVICE_TEST_RUNNER_ROOT/scripts/run_scenario.sh"

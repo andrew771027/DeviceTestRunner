@@ -2,6 +2,7 @@ import math
 import re
 
 from runner.models import RunnerConfig
+from runner.secret_management import validate_secret_config
 
 STAGES = (
     "global_setup",
@@ -115,6 +116,7 @@ def validate_schema(raw: dict) -> None:
             "run_timeout_seconds",
             "cleanup_timeout_seconds",
             "provenance",
+            "secrets",
         },
         required={
             "test_case",
@@ -425,6 +427,9 @@ def validate_schema(raw: dict) -> None:
                 errors=errors,
                 minimum=0.00000001,
             )
+
+    if "secrets" in raw:
+        validate_secret_config(raw["secrets"])
 
     if "provenance" in raw:
         p = _mapping(

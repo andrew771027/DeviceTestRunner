@@ -6,7 +6,7 @@
 
 Device Test Runner 使用 YAML 定義裝置測試流程，執行既有的 Bash、Python、ADB 等命令，並保存每次執行的輸出與 JSON 報告。它負責安排測試步驟、驗證輸出檔案，以及依設定重試失敗步驟；裝置操作仍由你的腳本處理。
 
-目前版本為 **v1.7.7**。支援五階段測試流程、整次執行、清理範圍與步驟逾時、選擇性重試、輸出檔案驗證、程序群組清理、Ctrl+C 取消、靜態變數替換、host 環境變數引用、裝置 runtime context 與執行依賴追蹤。
+目前版本為 **v1.7.8**。支援五階段測試流程、整次執行、清理範圍與步驟逾時、選擇性重試、輸出檔案驗證、程序群組清理、Ctrl+C 取消、靜態變數替換、host 環境變數引用、宣告式密鑰注入、裝置 runtime context 與執行依賴追蹤。
 
 ## 解決的痛點
 
@@ -50,20 +50,20 @@ DeviceTestRunner
 | `tests/` | 專案自動化測試 |
 | `docs/` | 架構、測試、驗收與版本文件 |
 
-詳細介面與執行流程見 [v1.7.7 架構](docs/architecture/architecture_v1.7.7.md)。
+詳細介面與執行流程見 [v1.7.8 架構](docs/architecture/architecture_v1.7.8.md)。
 
 ## 安裝
 
-需要 Python 3.11 以上、4.0 以下。程序群組清理使用 POSIX signal API。平台驗證範圍見 [完成條件](docs/definition_of_done/definition_of_done_v1.7.7.md)。
+需要 Python 3.11 以上、4.0 以下。程序群組清理使用 POSIX signal API。平台驗證範圍見 [完成條件](docs/definition_of_done/definition_of_done_v1.7.8.md)。
 
 ### 從 GitHub Release 安裝
 
-Release 成功後，從 [GitHub Releases](https://github.com/andrew771027/DeviceTestRunner/releases) 的對應版本下載 `.whl`。在下載目錄建立虛擬環境並安裝，以下 `1.7.7` 請替換為實際已發佈的套件版本：
+Release 成功後，從 [GitHub Releases](https://github.com/andrew771027/DeviceTestRunner/releases) 的對應版本下載 `.whl`。在下載目錄建立虛擬環境並安裝，以下 `1.7.8` 請替換為實際已發佈的套件版本：
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install ./devicetestrunner-1.7.7-py3-none-any.whl
+python -m pip install ./devicetestrunner-1.7.8-py3-none-any.whl
 python -I -c "import runner; print(runner.__file__)"
 ```
 
@@ -74,11 +74,11 @@ GitHub Release 附件是安裝來源；Actions artifact 是暫存建置產物。
 對應版本成功發佈到 PyPI 後，在已啟用的虛擬環境使用 pip 安裝，不需 clone 專案或安裝 Poetry：
 
 ```bash
-python -m pip install "devicetestrunner==1.7.7"
+python -m pip install "devicetestrunner==1.7.8"
 python -I -c "import runner; print(runner.__file__)"
 ```
 
-請將 `1.7.7` 替換為實際已發佈的套件版本。PyPI 發佈流程與目前的驗證狀態見 [Trusted Publishing](docs/ci/ci_pypi_trusted_publish.md)。
+請將 `1.7.8` 替換為實際已發佈的套件版本。PyPI 發佈流程與目前的驗證狀態見 [Trusted Publishing](docs/ci/ci_pypi_trusted_publish.md)。
 
 目前 wheel 只包含 `runner` Python 套件，未包含根目錄的 `main.py`、`configs/` 與 `scripts/`，也尚未註冊 `device-test-runner` CLI。安裝後可透過 Python API 使用；下方快速開始仍須使用原始碼 checkout。正式 CLI 規劃見 [Roadmap v1.8](docs/roadmap.md#v18--installable-cli)。
 
@@ -122,6 +122,8 @@ poetry run python main.py --config configs/hello.yaml
 ```
 
 到 `artifacts/` 下當次 run directory 查看 `result.json` 與 stdout／stderr logs。以 `summary.status` 判斷結果：PASSED、FAILED、CANCELLED 或 TIMED_OUT。TIMED_OUT 目前仍回傳 exit code 0，自動化需讀取報告。
+
+需要憑證時，使用[密鑰設定](docs/user_manual.md#傳遞密鑰)將值傳給子程序。避免把原值放進命令或一般模板。外部腳本產生的檔案不會自動遮罩，上傳前請檢查內容。
 
 完整操作、所有設定欄位的必填／選填、預設值、用途與範例，請閱讀 [使用手冊](docs/user_manual.md)。命令在 run directory 執行；引用專案腳本使用 `$DEVICE_TEST_RUNNER_ROOT`。ADB 等外部工具與裝置需自行準備，`device` 欄位提供報告資訊與模板引用，不會自動選擇裝置。
 
@@ -180,7 +182,7 @@ poetry run pytest -m cancelled
 poetry run pytest -m artifact
 ```
 
-測試工具與撰寫方式見 [測試指南](docs/test_guide.md)；覆蓋範圍與驗證紀錄見 [測試矩陣](docs/test_matrix/test_matrix_v1.7.7.md) 與 [完成條件](docs/definition_of_done/definition_of_done_v1.7.7.md)。
+測試工具與撰寫方式見 [測試指南](docs/test_guide.md)；覆蓋範圍與驗證紀錄見 [測試矩陣](docs/test_matrix/test_matrix_v1.7.8.md) 與 [完成條件](docs/definition_of_done/definition_of_done_v1.7.8.md)。
 
 ## 持續整合
 
@@ -209,6 +211,7 @@ poetry run pytest
 | [CHANGELOG](CHANGELOG.md) | 歷史變更與版本差異 |
 | [使用手冊](docs/user_manual.md) | 操作步驟、設定欄位、範例與結果判讀 |
 | [靜態變數指南](docs/variables/static_variable_substitution.md) | 引用語法、解析順序、整合與錯誤行為 |
+| [Secret Management](docs/variables/secret_management.md) | 密鑰來源、日誌遮罩與保護範圍 |
 | [環境變數指南](docs/variables/environment_variable.md) | Host 變數、快照、失敗時機與欄位限制 |
 | [設定驗證](docs/variables/configuration_validation.md) | 結構、跨欄位規則、錯誤與 API 邊界 |
 | [Runtime Context](docs/variables/runtime_context.md) | 裝置引用、綁定順序與相容性限制 |
@@ -216,10 +219,10 @@ poetry run pytest
 | [Process Lifecycle](docs/process_lifecycle.md) | 程序清理行為與限制 |
 | [Cancellation-Aware Cleanup](docs/cancellation_aware_cleanup.md) | v1.6.3 cleanup scope、逾時、partial artifacts 與報告優先順序 |
 | [提交檢查清單](CommitManual.md) | 提交、發佈與文件維護流程 |
-| [架構 v1.7.7](docs/architecture/architecture_v1.7.7.md) | 依賴蒐集、指紋與 manifest 寫入順序 |
+| [架構 v1.7.8](docs/architecture/architecture_v1.7.8.md) | 密鑰解析、子程序環境、遮罩與寫入順序 |
 | [測試指南](docs/test_guide.md) | Pytest 工具、fixture、Mock 與各版用法 |
-| [測試矩陣 v1.7.7](docs/test_matrix/test_matrix_v1.7.7.md) | 功能對應的測試與覆蓋限制 |
-| [驗收條件 v1.7.7](docs/acceptance_criteria/acceptance_criteria_v1.7.7.md) | 可觀察的預期行為 |
-| [完成條件 v1.7.7](docs/definition_of_done/definition_of_done_v1.7.7.md) | 驗證紀錄與待完成的發佈項目 |
+| [測試矩陣 v1.7.8](docs/test_matrix/test_matrix_v1.7.8.md) | 功能對應的測試與覆蓋限制 |
+| [驗收條件 v1.7.8](docs/acceptance_criteria/acceptance_criteria_v1.7.8.md) | 可觀察的預期行為 |
+| [完成條件 v1.7.8](docs/definition_of_done/definition_of_done_v1.7.8.md) | 驗證紀錄與待完成的發佈項目 |
 
 `docs/` 內的舊版文件保留當時的設計與介面，使用時請確認版本。

@@ -11,6 +11,7 @@ from runner.cancellation import CancellationToken
 from runner.failure import FailureClassifier
 from runner.models import FailureType, LifecycleStepContent, StepAttemptResult
 from runner.process import ProcessTerminator
+from runner.secret_management import ACTIVE_SECRETS
 
 
 class SubprocessExecutor:
@@ -39,7 +40,14 @@ class SubprocessExecutor:
         if log_writer is None:
             log_writer = self._create_default_log_writer(stage=stage, step_name=step.name)
 
+        lease = ACTIVE_SECRETS.get()
+
         environment = os.environ.copy()
+
+        if lease is not None:
+            for source_key in lease.source_names:
+                environment.pop(source_key, None)
+            environment.update(lease.child_environment)
 
         environment["DEVICE_TEST_RUNNER_ROOT"] = str(self.project_directory)
 
@@ -178,6 +186,7 @@ class SubprocessExecutor:
             self._join_reader_thread(stdout_thread)
 
             self._join_reader_thread(stderr_thread)
+            log_writer.flush_pending()
 
             duration_seconds = time.perf_counter() - start_time
 
@@ -236,6 +245,7 @@ class SubprocessExecutor:
             self._join_reader_thread(stdout_thread)
 
             self._join_reader_thread(stderr_thread)
+            log_writer.flush_pending()
 
             return StepAttemptResult(
                 attempt=attempt,

@@ -11,7 +11,11 @@ from runner.cleanup import CleanupScope
 from runner.executor import SubprocessExecutor
 from runner.failure import FailureClassifier
 from runner.finalization import raise_failures
-from runner.manifest import build_manifest, save_manifest
+from runner.manifest import (
+    _canonical,
+    build_manifest,
+    save_manifest,
+)
 from runner.models import (
     ArtifactValidationResult,
     ArtifactValidationRule,
@@ -31,11 +35,19 @@ from runner.reporter import JsonReporter
 from runner.retry import RetryPolicy
 from runner.run_status import calculate_run_status
 from runner.run_timeout import RunTimeoutWatchdog
+from runner.secret_management import (
+    ACTIVE_SECRETS,
+    SecretProvider,
+    assert_secret_source_not_interpolated,
+    assert_secret_values_absent,
+    resolve_secrets,
+    sanitize_errors,
+)
 from runner.variables import StaticVariableResolver
 
 
 class DeviceTestRunner:
-    VERSION = "1.7.7"
+    VERSION = "1.7.8"
 
     def __init__(
         self,
@@ -45,6 +57,7 @@ class DeviceTestRunner:
         failure_classifier: FailureClassifier,
         reporter: JsonReporter,
         show_console_output: bool = True,
+        secret_providers: dict[str, SecretProvider] | None = None,
     ):
         self.executor = executor
         self.artifact_manager = artifact_manager
@@ -53,8 +66,32 @@ class DeviceTestRunner:
         self.reporter = reporter
 
         self.show_console_output = show_console_output
+        self.secret_providers = secret_providers
 
     def run(
+        self,
+        config: RunnerConfig,
+        cancellation_token: CancellationToken | None = None,
+    ) -> RunResult:
+
+        # Fail closed, without artifacts, subprocesses or provenance on missing secret.
+        assert_secret_source_not_interpolated(config, config.secrets)
+
+        lease = resolve_secrets(config.secrets, self.secret_providers)
+
+        assert_secret_values_absent(config, lease)
+
+        token = ACTIVE_SECRETS.set(lease)
+
+        try:
+
+            return self._run_with_secret_context(config, cancellation_token)
+
+        finally:
+
+            ACTIVE_SECRETS.reset(token)
+
+    def _run_with_secret_context(
         self,
         config: RunnerConfig,
         cancellation_token: CancellationToken | None = None,
@@ -81,12 +118,26 @@ class DeviceTestRunner:
         # immutable runtime context for lifecycle commands and artifacts.
         resolver.bind_device(config.device)
 
+        lease = ACTIVE_SECRETS.get()
+        if lease is not None:
+            assert_secret_values_absent(config, lease)
+
         # Snapshot source/tool dependencies before creating any run directory.
         # Untracked output paths must not contaminate Git working-tree dirty.
         provenance_snapshot = collect_provenance(
             config.provenance,
             base_dir=Path.cwd(),
         )
+
+        if lease is not None:
+            # An upstream collector might accidentally normalize a secret into
+            # an observable field. Never persist its content-derived digest.
+
+            if lease.redactor.intervals(_canonical(provenance_snapshot).decode("utf-8")):
+                provenance_snapshot = lease.redactor.tree(provenance_snapshot)
+                provenance_snapshot["dependency_fingerprint"] = None
+                provenance_snapshot["complete"] = False
+                provenance_snapshot["status"] = "PARTIAL"
 
         started_at = datetime.now(timezone.utc)
 
@@ -125,6 +176,19 @@ class DeviceTestRunner:
 
         # The dependency snapshot is fixed before the PREPARED persistence gate.
         manifest["provenance"] = provenance_snapshot
+
+        lease = ACTIVE_SECRETS.get()
+
+        if lease is not None:
+            manifest["secret_management"] = {
+                "policy_version": 1,
+                "fingerprint_policy": "secret_values_excluded",
+                "managed_text_outputs": "redact_before_persistence",
+                "external_artifacts": "not_scanned",
+                "declarations": list(lease.metadata),
+            }
+
+            manifest = lease.redactor.tree(manifest)
 
         save_manifest(manifest, run_dir)
 
@@ -276,6 +340,7 @@ class DeviceTestRunner:
         except BaseException as exc:
             errors.append(("manifest_failure", exc))
 
+        sanitize_errors(errors, lease)
         raise_failures(errors)
 
     def _run_stage(
